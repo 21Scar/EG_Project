@@ -1,5 +1,5 @@
 # Configurações do VS Code
-.vscode/
+/.vscode/
 
 # Ficheiros do sistema operativo
 .DS_Store

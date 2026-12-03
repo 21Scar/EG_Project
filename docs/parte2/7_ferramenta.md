@@ -110,3 +110,23 @@ O enunciado pede que se expliquem as alterações à Parte I:
 * **Mensagens de erro sintático.** Indicam agora os tokens esperados e a posição (melhoria proposta na secção 4.4).
 * **Gramática e AG sem alterações.** As novas verificações (P11 exata, divisão por zero em tempo de execução, horas ≤ 0 calculadas) foram acrescentadas como **análise estática**, em `analise_estatica.diagnostics`, e não como regras da AG. Assim, a AG continua L-atribuída e de uma passagem, e as verificações mais caras ficam numa camada própria.
 * **Ex2.** A análise mostrou que o Ex2, apresentado na Parte I como válido, aloca 21 horas com 20 disponíveis. O exemplo foi mantido sem alterações porque mostra bem a diferença entre a verificação da AG e a análise estática.
+
+## 7.5. Extensão para VS Code
+
+Foi acrescentada uma extensão local para ficheiros `.study`, em
+`vscode-extension/`. A extensão associa a extensão de ficheiro à linguagem
+StudyLang, fornece realce de sintaxe e disponibiliza o comando
+**StudyLang: Verificar ficheiro**. O comando executa `studylang.py verificar`,
+reutilizando o parser e a gramática de atributos existentes; os erros
+reconhecidos são publicados na vista **Problemas** do VS Code. O canal
+**StudyLang** apresenta também a saída completa do verificador.
+
+A extensão é implementada em TypeScript e chama a CLI como processo local, sem
+reimplementar a semântica da linguagem. Para a executar em modo de
+desenvolvimento, é necessário instalar as dependências Python do projeto, abrir
+`vscode-extension/` no VS Code, executar `npm install` e `npm run compile`, e
+carregar em `F5`. A configuração de desenvolvimento abre a raiz do projeto
+numa janela **Extension Development Host**. A extensão valida sob pedido e
+solicita guardar o ficheiro se este tiver alterações por guardar; ainda não
+valida automaticamente enquanto se escreve. Instruções detalhadas estão em
+[`vscode-extension/README.md`](../../vscode-extension/README.md).

@@ -1,0 +1,61 @@
+{
+  "scopeName": "source.study",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#operators"
+    },
+    {
+      "include": "#punctuation"
+    },
+    {
+      "include": "#identifiers"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.study",
+          "match": "//.*$"
+        }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.study",
+      "begin": "\"",
+      "end": "\""
+    },
+    "keywords": {
+      "name": "keyword.control.study",
+      "match": "\\b(STUDENT|LEVEL|UNIVERSITY|SECONDARY|UC|CREDITS|DIFFICULTY|RESOURCE|TIME|HOURS|PLAN|STUDY|FOR|VAR|EACH|IN|IF|ELSE|AND|OR|NOT)\\b"
+    },
+    "numbers": {
+      "name": "constant.numeric.integer.study",
+      "match": "\\b[0-9]+\\b"
+    },
+    "operators": {
+      "name": "keyword.operator.study",
+      "match": ">=|<=|==|!=|>|<|[+*/=-]"
+    },
+    "punctuation": {
+      "name": "punctuation.section.study",
+      "match": "\\{|\\}|\\(|\\)|\\[|\\]|,|\\."
+    },
+    "identifiers": {
+      "name": "variable.other.study",
+      "match": "\\b[a-zA-Z][a-zA-Z0-9_]*\\b"
+    }
+  }
+}

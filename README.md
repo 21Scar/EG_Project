@@ -65,6 +65,13 @@ python -m unittest discover -s tests                          # testes
 
 O guia completo para instalar, testar e rever o projeto está em [COMO_TESTAR.md](COMO_TESTAR.md).
 
+## Extensão para VS Code
+
+Existe uma extensão local para ficheiros `.study`, com realce de sintaxe e o
+comando **StudyLang: Verificar ficheiro**. Para a executar em modo de
+desenvolvimento, segue as instruções em
+[vscode-extension/README.md](vscode-extension/README.md).
+
 ## 1. A linguagem
 
 A **StudyLang** é uma DSL para **planear e validar planos de estudo**. O estudante declara o seu nível de ensino, as UCs/disciplinas (com dificuldade e, no universitário, créditos ECTS) e o tempo disponível. Depois escreve um `PLAN` que distribui horas de estudo pelas UCs. A linguagem verifica se o plano respeita as regras do domínio: UCs declaradas, horas disponíveis, créditos de acordo com o nível, etc.
