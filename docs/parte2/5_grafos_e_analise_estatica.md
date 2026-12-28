@@ -121,6 +121,25 @@ O grafo `ag_instancia_mini` mostra esta instanciação para um programa de seis 
 
 ## 5.3. Representações intermédias dos programas
 
+**Porquê estas representações.** Cada uma torna explícita uma informação diferente, e foi escolhida pelas perguntas a que permite responder:
+
+| Representação | O que torna explícito | Para que é usada no projeto |
+|---|---|---|
+| Árvore (AST) | a estrutura do programa | gramática de atributos, cálculo das horas (5.4) e ponto de partida das transformações |
+| CFG | os caminhos de execução possíveis | instruções inalcançáveis, métricas, limite de execuções e base das *reaching definitions* |
+| DFG | de que definição vem cada valor | definições nunca lidas |
+| PDG | dependências de dados e de controlo | *slicing* e eliminação de código sem efeito (6.3) |
+
+Têm as propriedades que o NB08 aponta como objetivos de uma representação intermédia:
+
+* **preservam a semântica** relevante, porque os nomes já estão ligados às declarações certas;
+* são **abstratas**: o CFG guarda, de cada expressão, só o texto e as variáveis usadas, e não a sua estrutura;
+* são **modulares**: os mesmos grafos servem os diagnósticos, a otimização e a visualização.
+
+Não usámos representações lineares, como o código de três endereços ou a forma SSA, porque servem sobretudo para gerar e otimizar código de baixo nível, e a *StudyLang* não é compilada.
+
+As horas são calculadas sobre a árvore, e não sobre o CFG. A linguagem é estruturada e os ciclos têm um número de voltas conhecido, por isso percorrer a árvore basta e permite avaliar cada volta com a UC respetiva. O NB08 distingue as duas formas de interpretação abstrata em "Putting it all together". Num CFG, seria preciso iterar até ao ponto fixo e usar *widening* nos ciclos.
+
 ### 5.3.1. AST anotada
 
 **Grafos:** `ex1_ast`, `ex2_ast` e `ex7_ast`. São a árvore do Lark com os atributos que o verificador calcula: `type` e `val` nas expressões e `minHours` nas instruções. Os valores foram capturados durante a execução de `verificador.check()`, por isso a figura mostra exatamente o que a implementação calcula. Por exemplo, no Ex1 `minHours` vale 0 no corpo do ciclo, porque `h` depende de `u.CREDITS` e não é constante, e vale 3 no plano.
@@ -190,7 +209,7 @@ A linha 8 (`VAR max_session = 4`) está na fatia de `STUDY u FOR 2 HOURS` embora
 
 ## 5.4. Análise estática das horas (P11)
 
-A propriedade mais importante do domínio é a P11: as horas do plano não podem exceder o `RESOURCE TIME`. A AG verifica-a com `minHours`, que só conta valores constantes. O script compara essa verificação com três análises sobre as mesmas representações, que vão da mais grosseira à mais precisa:
+A propriedade mais importante do domínio é a P11: as horas do plano não podem exceder o `RESOURCE TIME`. A AG verifica-a com `minHours`, que só conta valores constantes. O script compara essa verificação com três análises que percorrem a árvore do programa e vão da mais grosseira à mais precisa:
 
 1. **Intervalos sem condições:** interpretação abstrata com o domínio de intervalos do NB08 (`[l, u]`, com junção `⊔` nos pontos de encontro). O iterador vale todas as UCs da lista, e `u.DIFFICULTY` é o intervalo entre a menor e a maior dificuldade da lista. Os dois ramos de cada `IF` são sempre considerados possíveis.
 2. **Intervalos com condições:** como a anterior, mas as condições também são avaliadas sobre intervalos (sempre verdadeira, sempre falsa ou depende). Os ramos impossíveis são descartados.

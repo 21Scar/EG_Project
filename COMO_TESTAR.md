@@ -165,7 +165,7 @@ O ficheiro `resultados/grafos/analise.md` tem as tabelas e os números. A interp
 python -m unittest discover -s tests -v
 ```
 
-**Resultado esperado:** 30 testes, todos `ok`, em poucos segundos.
+**Resultado esperado:** 31 testes, todos `ok`, em poucos segundos.
 
 Os testes da classe `TestPropriedades` correm sobre 150 programas válidos gerados aleatoriamente, com semente fixa para que os resultados sejam reprodutíveis. Verificam que:
 - o *pretty-printer* é o inverso do parser;

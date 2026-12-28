@@ -35,7 +35,7 @@
     "strings": {
       "name": "string.quoted.double.study",
       "begin": "\"",
-      "end": "\""
+      "end": "\"|$"
     },
     "keywords": {
       "name": "keyword.control.study",

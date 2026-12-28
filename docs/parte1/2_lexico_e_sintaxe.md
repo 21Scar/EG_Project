@@ -13,13 +13,15 @@ Os *tokens* dividem-se nas seguintes categorias:
   * Uma palavra reservada tem prioridade sobre `ID`; um identificador que apenas *começa* por uma palavra reservada (por exemplo `HOURSx`) continua a ser um `ID`.
 * **Identificadores (`ID`):** nomeiam o estudante, variáveis e iteradores. Iniciam-se com uma letra, seguida de letras, dígitos ou *underscores*.
   * Expressão regular: `[a-zA-Z][a-zA-Z0-9_]*`
-* **Literais de texto (`STRING`):** sequência de caracteres (exceto aspas duplas) delimitada por aspas duplas; usados para os nomes das UCs.
-  * Expressão regular: `"[^"]*"`
+* **Literais de texto (`STRING`):** sequência de caracteres (exceto aspas duplas e mudanças de linha) delimitada por aspas duplas; usados para os nomes das UCs.
+  * Expressão regular: `"[^"\n]*"`
 * **Literais numéricos (`INT`):** inteiros não negativos (os negativos obtêm-se com o operador unário `-`).
-  * Expressão regular: `[0-9]+`
+  * Expressão regular: `[0-9]+\b` (o `\b` impede que um número venha colado a letras, como em `2HOURS`)
 * **Operadores relacionais (`REL_OP`):** `>=`, `<=`, `==`, `!=`, `>`, `<`.
 * **Outros operadores e pontuação:** aritméticos `+`, `-`, `*`, `/`; atribuição `=`; acesso a atributo `.`; estruturais `{`, `}`, `(`, `)`, `[`, `]`, `,`.
 * **Comentários (ignorados):** `//[^\n]*`
+
+**Erros léxicos.** São detetados antes da análise sintática: um símbolo que não pertence à linguagem (`;`), uma *string* por fechar (`"Redes`) e um número mal formado (`2HOURS`). A análise para no primeiro erro léxico, com a linha e a coluna.
 
 ## 2.2. Especificação Sintática (Gramática Independente de Contexto)
 
@@ -88,6 +90,7 @@ Um programa inicia-se com a identificação do estudante e do nível, seguida de
 * **Sem *dangling else*.** Os corpos de `IF` e `ELSE` são sempre blocos delimitados por chavetas, e o `ELSE IF` obtém-se com a produção `"ELSE" <If_Stmt>`, pelo que cada `ELSE` se associa sem ambiguidade ao `IF` mais próximo.
 * **Precedência e associatividade.** A forma `( op <Term> )*` dá associatividade à esquerda a `+ - * /`, com `* /` mais fortes que `+ -`. Nas condições, `NOT` > `AND` > `OR`. O operando de `NOT` é uma comparação (ou outro `NOT`); não há condições entre parênteses, o que evita o conflito com `"(" <Expression> ")"`. Assim, `NOT u.DIFFICULTY > 2` significa `NOT (u.DIFFICULTY > 2)`.
 * **Gramática LALR(1) e sem ambiguidade.** A implementação em `Lark` usa o analisador LALR(1); o gerador constrói a tabela de análise sem conflitos, o que garante que a gramática não é ambígua. Construir a tabela não chega como prova: por omissão, o `Lark` resolve os conflitos *shift/reduce* a favor do *shift*, sem avisar. Por isso, a gramática é também construída nos testes com `strict=True`, que rejeita qualquer conflito *shift/reduce* e qualquer colisão entre terminais. Como verificação adicional, o parser Earley em modo `ambiguity="explicit"` não encontra árvores alternativas nos exemplos.
+* **Porquê LALR(1) e não LL(1).** As expressões e as condições usam recursividade à esquerda (`expr: expr "+" term`), que lhes dá associatividade à esquerda, mas que causa sempre conflitos FIRST/FIRST numa análise LL(1). Um analisador ascendente aceita-a diretamente. A alternativa LL(1) obrigaria a reescrever as regras com recursividade à direita e a repor a associatividade depois. O Earley aceitaria qualquer gramática, mas não daria a garantia de não ambiguidade.
 * **Léxico `basic`.** O analisador lexical usado é o `basic` do `Lark` (e não o contextual, que é o *default*). Com o contextual, uma palavra reservada seria aceite como `ID` onde só um `ID` é esperado (por exemplo, `VAR STUDY = 1`), contrariando a regra de que as palavras reservadas não podem ser nomes. Com o `basic`, esse programa é rejeitado com um erro sintático (Exemplo 6, secção 1.4).
 * **Separação entre sintaxe e semântica.** Programas como o Exemplo 3 e o Exemplo 4 (secção 1.4) são aceites pela gramática; as violações são tratadas na secção 3. Os Exemplos 5 (sem `LEVEL`) e 6 (palavra reservada como nome) são rejeitados pelo analisador sintático.
 
@@ -178,8 +181,10 @@ DIFFICULTY: "DIFFICULTY"
 REL_OP: ">=" | "<=" | "==" | "!=" | ">" | "<"
 
 ID: /[a-zA-Z][a-zA-Z0-9_]*/
-STRING: /"[^"]*"/
-INT: /[0-9]+/
+// Uma STRING não muda de linha e um INT não pode vir colado a letras: assim, uma aspa por
+// fechar ou "2HOURS" são erros léxicos, detetados no sítio onde acontecem.
+STRING: /"[^"\n]*"/
+INT: /[0-9]+\b/
 
 COMMENT: /\/\/[^\n]*/
 %import common.WS

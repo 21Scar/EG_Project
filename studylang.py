@@ -26,6 +26,7 @@ Arquitetura (cada componente usa o anterior):
 import argparse
 import html
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -90,8 +91,14 @@ def record(message, span, phase, code, severity="error"):
 
 def syntax_diagnostic(e, source):
     if isinstance(e, UnexpectedCharacters):
-        return record(f"carácter inesperado '{source[e.pos_in_stream]}'",
-                      (e.line, e.column, e.line, e.column + 1), "lexical", "unexpected-character")
+        char, line = source[e.pos_in_stream], source.split("\n")[e.line - 1].rstrip()
+        msg, code, end = f"carácter inesperado '{char}'", "unexpected-character", e.column + 1
+        if char == '"':
+            msg, code, end = "texto entre aspas por fechar", "unterminated-string", len(line) + 1
+        elif char.isdigit():
+            word = re.match(r"\w+", line[e.column - 1:]).group()
+            msg, code, end = f"número mal formado '{word}'", "malformed-number", e.column + len(word)
+        return record(msg, (e.line, e.column, e.line, end), "lexical", code)
     tok = e.token
     if tok.type == "$END":
         text = source.rstrip()                   # aponta para o fim do que está escrito
@@ -100,7 +107,8 @@ def syntax_diagnostic(e, source):
     else:
         msg, code = f"encontrado '{tok}'", "unexpected-token"
         span = (tok.line, tok.column, tok.end_line, tok.end_column)
-    exp = sorted(TERMINAL_NAMES.get(t, t) for t in e.expected)
+    # accepts são os tokens realmente possíveis; expected inclui outros, por o LALR juntar estados
+    exp = sorted(TERMINAL_NAMES.get(t, t) for t in (e.accepts or e.expected))
     if exp:
         msg += "; esperado: " + ", ".join(exp)
     return record(msg, span, "syntactic", code)

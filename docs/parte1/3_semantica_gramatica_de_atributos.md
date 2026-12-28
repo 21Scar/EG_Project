@@ -46,6 +46,8 @@ ERRO SINTÁTICO (linha 2, col 1): token inesperado
 ERRO SINTÁTICO (linha 2, col 12): token inesperado
 ```
 
+**São erros semânticos estáticos.** As onze propriedades são verificadas sem executar o plano (NB06, "Static semantic errors"). Não cabem na gramática porque dependem do contexto: saber se uma UC foi declarada exige comparar duas partes distantes do programa, o que uma gramática independente de contexto não consegue exprimir em geral. Há erros que só dependem de valores, como `10 / (u.DIFFICULTY - 2)`. Numa linguagem comum seriam erros dinâmicos. Aqui também são detetados antes da execução, pela análise da secção 5.4.
+
 ## 3.2. Modelo de Ambiente
 
 **Tipos dos nomes** guardados no ambiente: `uc` (UC declarada), `var` (variável inteira) e `iter` (iterador de `FOR EACH`, que referencia uma UC). Os nomes de UCs (as *strings*) e os nomes de variáveis/iteradores (os `ID`) vivem em **espaços de nomes separados**: escreve-se `uc:"Nome"` para os primeiros e `id:nome` para os segundos.
@@ -269,7 +271,11 @@ cond → NOT cond1
 | `cond` | `cond()` |
 | ambiente | classe `Env` |
 
+O processamento semântico é feito **sobre a árvore**, depois do parser, e não por ações associadas às produções (tradução dirigida pela sintaxe). Com um parser LALR, os atributos herdados teriam de ser simulados com estado global. Com a árvore já construída, o ambiente desce naturalmente, e a mesma árvore serve também as análises e as transformações da Parte II.
+
 As regras são avaliadas por funções recursivas que recebem os atributos herdados como argumento (o ambiente) e devolvem os sintetizados. É a estratégia de avaliação sobre a árvore que o NB06 descreve em "AGs with tree traversals". É possível porque a AG é L-atribuída: uma passagem em profundidade, da esquerda para a direita, tem sempre disponíveis os valores de que precisa.
+
+Das classes do `Lark`, a mais próxima seria o `Interpreter`, que deixa controlar a ordem da travessia. O `Transformer` e o `Visitor` não servem diretamente, porque visitam os filhos sem lhes passar informação do pai, e o ambiente é herdado. As funções recursivas fazem o mesmo que um `Interpreter`, com os atributos herdados visíveis nos argumentos e os sintetizados no resultado.
 
 ## 3.7. Porque não usámos o LarkAG
 

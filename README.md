@@ -5,7 +5,7 @@ Projeto de Engenharia Gramatical 2026/2027.
 A **StudyLang** é uma linguagem para escrever **planos de estudo**. O aluno declara as suas UCs e o tempo disponível e escreve como distribui as horas. O projeto tem duas partes:
 
 - **Parte I: a linguagem.** Gramática, regras de validação (gramática de atributos) e qualidade.
-- **Parte II: a ferramenta.** Cada plano é convertido em **grafos** (fluxo de controlo, fluxo de dados), que são percorridos para **validar** o plano (horas reais, código inútil, instruções impossíveis) e para o **transformar** (otimizar, planificar, exportar).
+- **Parte II: a ferramenta.** Cada plano é convertido em **grafos** (fluxo de controlo, fluxo de dados), usados para encontrar código inútil e instruções impossíveis. As horas reais são calculadas avaliando a árvore do plano. Com estes resultados, a ferramenta **valida** o plano e pode **transformá-lo** (otimizar, planificar, exportar).
 
 ## Mapa do projeto
 
@@ -24,7 +24,7 @@ EG_Project/
 │
 ├── parte2/                ← CÓDIGO DA PARTE II: grafos, validação e transformações
 │   ├── representacoes_intermedias.py   constrói os grafos de cada plano (CFG, DFG, PDG)
-│   ├── analise_estatica.py             valida o plano percorrendo os grafos
+│   ├── analise_estatica.py             valida o plano: horas (sobre a árvore) e grafos
 │   ├── transformacoes.py               otimizar, planificar e exportar planos
 │   └── visualizacao.py                 desenha os grafos (ficheiros DOT + página HTML)
 │
@@ -217,7 +217,7 @@ python studylang.py relatorio  FICHEIRO [-o PASTA]     # página HTML com tudo
   - exportação para Markdown, CSV ou JSON.
 
   A correção é verificada pela igualdade do significado, isto é, da sequência de sessões.
-- **Testes:** `python -m unittest discover -s tests` corre 30 testes. Incluem propriedades verificadas em 150 programas válidos gerados aleatoriamente: *pretty-printer* inverso do parser, transformações que preservam o significado e intervalos que contêm sempre as horas exatas. Os resultados são também comparados com um avaliador independente.
+- **Testes:** `python -m unittest discover -s tests` corre 31 testes. Incluem propriedades verificadas em 150 programas válidos gerados aleatoriamente: *pretty-printer* inverso do parser, transformações que preservam o significado e intervalos que contêm sempre as horas exatas. Os resultados são também comparados com um avaliador independente.
 
 ## 7. Limitações conhecidas e melhorias possíveis
 

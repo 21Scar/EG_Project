@@ -393,12 +393,19 @@ class TestDiagnosticosEditor(unittest.TestCase):
 
     def test_erros_lexicos_e_sintaticos(self):
         for body, phase, code, text in (("PLAN { ; }", "lexical", "unexpected-character", ";"),
+                                        ('PLAN {\n STUDY "M FOR 3 HOURS\n STUDY "M" FOR 2 HOURS\n}', "lexical",
+                                         "unterminated-string", '"M FOR 3 HOURS'),
+                                        ("PLAN { VAR a=1b=2 }", "lexical", "malformed-number", "1b"),
                                         ("PLAN { VAR STUDY = 1 }", "syntactic", "unexpected-token", "STUDY"),
                                         ("PLAN {\n VAR x = 1\n\n", "syntactic", "unexpected-end", "")):
             (d,) = studylang.diagnose(HEAD + body)
             self.assertEqual((d["phase"], d["code"], self.text_at(HEAD + body, d)), (phase, code, text))
         self.assertIn("fim do ficheiro", d["message"])
         self.assertEqual((d["line"], d["column"]), (4, 11))
+
+    def test_so_sugere_tokens_possiveis(self):
+        (d,) = studylang.diagnose(HEAD + 'PLAN { STUDY "M" FOR 1.5 HOURS }')
+        self.assertEqual(d["message"], "encontrado '.'; esperado: *, +, -, /, HOURS")
 
     def test_uc_sem_estudo_aponta_para_a_declaracao(self):
         (d,) = studylang.diagnose(HEAD + "PLAN { }\n")

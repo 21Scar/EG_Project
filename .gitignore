@@ -16,3 +16,6 @@ __pycache__/
 # Saídas locais de studylang.py (relatorio_*, grafos_*); os exemplos ficam em relatorios/ e grafos/
 relatorio_*/
 grafos_*/
+
+# Configuração local do Claude
+.claude/

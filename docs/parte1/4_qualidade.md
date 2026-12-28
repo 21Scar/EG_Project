@@ -20,6 +20,21 @@ A linguagem foi avaliada segundo os fatores internos de qualidade do NB7.
 
 **Modularidade.** Não existem funções, módulos nem imports. Para o domínio, isto é aceitável, porque um plano de estudo é normalmente pequeno (um semestre com poucas UCs).
 
+**Efeito nos utilizadores.** O NB07 relaciona cada fator com quatro aspetos do uso da linguagem. Na StudyLang (`+` ajuda, `−` prejudica, `=` sem efeito relevante):
+
+| Fator | Aprender | Escrever | Compreender | Processar | Porquê |
+|---|---|---|---|---|---|
+| Expressividade (alta no domínio) | + | + | + | = | as palavras são as do estudante |
+| Documentação (fraca) | = | = | − | = | só há comentários de linha |
+| Unicidade (alta) | + | − | + | + | menos formas a conhecer e a processar, mas menos liberdade |
+| Consistência (alta) | + | + | + | = | os blocos e as palavras-chave seguem sempre as mesmas regras |
+| Extensibilidade (nula) | + | − | = | + | menos a aprender e a processar, mas nada se pode acrescentar |
+| Escalabilidade (baixa) | = | − | − | = | os nomes das UCs repetem-se nos planos grandes |
+| Fiabilidade (alta) | = | − | + | − | é preciso declarar tudo, e há mais verificações a fazer |
+| Modularidade (nula) | = | − | − | = | não se reaproveitam partes de um plano |
+
+O balanço adequa-se aos utilizadores: a linguagem favorece a aprendizagem e a compreensão, com algum custo na escrita de planos grandes. Dos fatores externos, trabalhámos o das ferramentas, com a linha de comandos e a extensão VS Code (secção 7).
+
 ## 4.2. Qualidade da Gramática
 
 As métricas foram calculadas com o script `parte1/metricas_gramatica.py`, baseado no código do NB7.
@@ -31,6 +46,8 @@ As métricas foram calculadas com o script `parte1/metricas_gramatica.py`, basea
 | Produções | 57 |
 | Produções unitárias | 15 |
 | Não-terminais recursivos diretos | 9 |
+| Ciclos de recursividade indireta | 2, com 3 e 6 não-terminais (secção 5.1) |
+| Subgramáticas importadas | nenhuma; só o terminal `WS` de `common` |
 | Comprimento médio / máximo das produções | 2,47 / 8 |
 | Produções por não-terminal (média / máximo) | 2,04 / 5 |
 | Grau médio de entrada / saída | 1,6 / 1,6 |
@@ -46,12 +63,32 @@ As métricas foram calculadas com o script `parte1/metricas_gramatica.py`, basea
 
 **Métricas lexicográficas.** Os nomes dos não-terminais derivam dos conceitos que representam (por exemplo `study_stmt` e `foreach_stmt`). Das 21 palavras-chave, 12 são do domínio do estudo e 9 de programação, o que torna os programas próximos da linguagem natural (por exemplo `STUDY "X" FOR 8 HOURS`). Há 6 terminais flexíveis e 34 fixos. A linguagem só suporta comentários de linha, o que limita a documentação dos planos.
 
+**Das métricas às características.** As métricas só interessam pelo seu efeito em usar a gramática (compreensão, derivação, manutenção) e em processá-la (reconhecimento, geração do parser):
+
+| Propriedade medida | Compreensão | Derivação | Manutenção | Reconhecimento e geração |
+|---|---|---|---|---|
+| 57 produções e 28 não-terminais | lê-se numa página | – | fácil de percorrer | tabela pequena (117 estados, 650 entradas) |
+| 15 produções unitárias | + dão nome a conceitos | − mais passos: um número numa condição passa por `expr → term → factor` | + um operador novo entra no nível certo | − mais estados e reduções |
+| Produções curtas (média 2,47) | + | − derivações mais longas | + | = |
+| Recursividade à esquerda nos operadores | dá a associatividade habitual | − menos natural do que à direita | + | = num parser LALR(1), que a aceita diretamente |
+| Recursividade indireta (2 ciclos) | − exige seguir várias regras | permite aninhar sem limite | − alterar `block` afeta `IF`, `FOR EACH` e `PLAN` | = |
+| EBNF nas listas | + mais compacta | + | + | o Lark gera 3 regras auxiliares |
+| Poucas dependências (grau médio 1,6) | + | = | + | = |
+| Nomes derivados do domínio | + | + | + | = |
+| Um só ficheiro, sem subgramáticas | + está tudo à vista | = | − não se reaproveitam partes | = |
+
+Há um compromisso assumido. As produções unitárias e a recursividade à esquerda tornam as derivações mais longas, mas em troca a precedência e a associatividade ficam na própria gramática, que assim não é ambígua. Para uma linguagem deste tamanho, o custo de processamento é desprezável: o reconhecimento LALR(1) é linear no tamanho do programa.
+
+**Efeito na linguagem.** Uma gramática pequena e com nomes claros reflete-se na linguagem: poucas construções, uma só forma de repetir e de decidir, e mensagens de erro que podem dizer exatamente o que era esperado.
+
 ## 4.3. Qualidade da Gramática de Atributos
 
 | Métrica | Valor |
 |---|---|
 | Atributos (herdados / sintetizados) | 13 (4 / 9) |
+| Regras de avaliação | 124, das quais 11 constantes (secção 5.2) |
 | Condições de contexto | 20 |
+| Dependências entre atributos | 142 entre 97 ocorrências; grau médio 1,46 (secção 5.2.2) |
 | Atributos atómicos / estruturados | 9 / 4 |
 
 **Complexidade dos atributos.** A maioria dos atributos é atómica (números ou booleanos). Os estruturados são o ambiente (`env`), que é uma pilha de âmbitos, e a lista de mensagens de erro (`errors`). O ambiente é o atributo mais complexo, mas concentra num só sítio toda a informação sobre os nomes declarados (UCs, variáveis e iteradores) e os âmbitos onde são visíveis.
@@ -61,6 +98,19 @@ As métricas foram calculadas com o script `parte1/metricas_gramatica.py`, basea
 **Esquema de restrições.** As 20 condições de contexto não interrompem a análise: cada erro é acrescentado à lista `errors`. Isto permite ao utilizador ver todos os erros de uma só vez.
 
 **Clareza dos nomes.** A maioria dos nomes vem dos conceitos que representam (`errors`, `minHours`, `limit`). Alguns são abreviaturas, como `env` (ambiente) e `nres_in` / `nres_out` (número de declarações `RESOURCE` já vistas antes e depois de cada declaração).
+
+**Das métricas às características.**
+
+| Propriedade | Compreensão | Manutenção | Avaliação dos atributos |
+|---|---|---|---|
+| 13 atributos com nomes claros | + poucos conceitos a fixar | + | = |
+| 124 regras, a maioria cópias ou concatenações | = muitas, mas simples | − um atributo novo obriga a tocar em várias produções | + cada regra é barata |
+| `env` estruturado | − é o atributo mais difícil de perceber | + os âmbitos mudam-se num só sítio | − é copiado sempre que se declara um nome |
+| 20 condições de contexto, na produção a que dizem respeito | + | + | + todas avaliadas na mesma passagem |
+| Grau médio de dependência 1,46 | + | + cada regra depende de poucos atributos | + |
+| L-atribuída | + lê-se da esquerda para a direita | − uma regra nova tem de respeitar essa ordem | + uma só passagem |
+
+As condições de contexto não mudam que árvores se podem derivar, mas restringem as que são válidas. Quanto à geração, o avaliador foi escrito à mão, por isso não há custo de geração, mas a correspondência com as regras tem de ser mantida por nós (secção 3.7).
 
 ## 4.4. Limitações e Melhorias
 
