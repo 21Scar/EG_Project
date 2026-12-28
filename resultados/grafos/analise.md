@@ -18,7 +18,8 @@ Ficheiro gerado automaticamente: não editar à mão. Os grafos estão em `resul
 ## 2. Grafos de dependências da gramática de atributos
 
 - Produções com regras semânticas: 31
-- Regras de avaliação (atributos definidos, contando por produção): 113
+- Regras de avaliação (atributos definidos, contando por produção): 124, das quais 11 constantes (sem dependências)
+- Completude (sintetizados do lado esquerdo e herdados do lado direito definidos em todas as produções): OK
 - Grafo global: 97 nós (ocorrências símbolo.atributo), 142 arestas
 - Grau médio de entrada/saída: 1.46 / 1.46
 - Maior grau de entrada (atributos com mais dependências): `expr.errors` (7), `study_stmt.errors` (7), `start.errors` (6), `cond.errors` (6), `expr.type` (5)

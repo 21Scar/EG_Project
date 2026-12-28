@@ -42,8 +42,17 @@ class Env:
         return key in self.scopes[-1]
 
 
-def ln(x):
-    return x.line if isinstance(x, Token) else x.meta.line
+class Pos(int):
+    """Posição de um erro: vale como número de linha e guarda também o intervalo no texto
+    (NB09) e o código da propriedade violada (P1-P11)."""
+    column = end_line = end_column = code = None
+
+
+def ln(x, code=None):
+    m = x if isinstance(x, Token) else x.meta
+    p = Pos(m.line)
+    p.column, p.end_line, p.end_column, p.code = m.column, m.end_line, m.end_column, code
+    return p
 
 
 def uc(tok):          # chave do espaço de nomes das UCs
@@ -64,18 +73,18 @@ def expr(n, env):
     if d == "var":
         t = env.lookup(idk(n.children[0]))
         if t is None:
-            return "err", False, 0, [(ln(n), f"'{n.children[0]}' não declarado")]
+            return "err", False, 0, [(ln(n, "P5"), f"'{n.children[0]}' não declarado")]
         if t != "var":
-            return "err", False, 0, [(ln(n), f"'{n.children[0]}' não é numérico")]
+            return "err", False, 0, [(ln(n, "P8"), f"'{n.children[0]}' não é numérico")]
         return "int", False, 0, []
     if d == "attr":
         name, attr = n.children[0], n.children[1].children[0]
         t = env.lookup(idk(name))
         errs = []
         if t != "iter":
-            errs.append((ln(n), f"'{name}' não é iterador de UC (não tem {attr})"))
+            errs.append((ln(n, "P7"), f"'{name}' não é iterador de UC (não tem {attr})"))
         elif attr.type == "CREDITS" and env.level == "sec":
-            errs.append((ln(n), "CREDITS não existe no nível SECONDARY"))
+            errs.append((ln(n, "P3"), "CREDITS não existe no nível SECONDARY"))
         return ("int" if not errs else "err"), False, 0, errs
     if d == "neg":
         t, c, v, e = expr(n.children[0], env)
@@ -87,7 +96,7 @@ def expr(n, env):
     errs = e1 + e2
     if d == "div":
         if c2 and v2 == 0:
-            errs.append((ln(n), "divisão por zero"))
+            errs.append((ln(n, "P9"), "divisão por zero"))
         const = c1 and c2 and v2 != 0
         val = v1 // v2 if const else 0
         return t, const, val, errs
@@ -104,7 +113,7 @@ def cond(n, env):
         t2, _, _, e2 = expr(n.children[2], env)
         errs = e1 + e2
         if t1 != "int" or t2 != "int":
-            errs.append((ln(n), "tipo: comparação exige inteiros"))
+            errs.append((ln(n, "P8"), "tipo: comparação exige inteiros"))
         return errs
     return [e for c in n.children for e in cond(c, env)]
 
@@ -115,9 +124,9 @@ def cond(n, env):
 def check_hours(e, env):
     t, c, v, errs = expr(e, env)
     if t != "int" and not errs:
-        errs.append((ln(e), "tipo: horas têm de ser inteiras"))
+        errs.append((ln(e, "P8"), "tipo: horas têm de ser inteiras"))
     if c and v <= 0:
-        errs.append((ln(e), "horas têm de ser positivas"))
+        errs.append((ln(e, "P10"), "horas têm de ser positivas"))
     return (v if c and v > 0 else 0), errs
 
 
@@ -129,18 +138,18 @@ def stmt(n, env):
         name, e = n.children
         t, _, _, errs = expr(e, env)
         if env.lookup(idk(name)) != "var":
-            errs.append((ln(n), f"'{name}' não é uma variável declarada"))
+            errs.append((ln(n, "P5"), f"'{name}' não é uma variável declarada"))
         if t != "int" and not errs:
-            errs.append((ln(n), "tipo"))
+            errs.append((ln(n, "P8"), "tipo"))
         return env, errs, 0
     if d == "study_stmt":
         target, e = n.children
         mh, errs = check_hours(e, env)
         if target.type == "STRING":
             if env.lookup(uc(target)) != "uc":
-                errs.append((ln(n), f"UC {target} não declarada"))
+                errs.append((ln(n, "P4"), f"UC {target} não declarada"))
         elif env.lookup(idk(target)) != "iter":
-            errs.append((ln(n), f"'{target}' não é iterador de UC"))
+            errs.append((ln(n, "P4"), f"'{target}' não é iterador de UC"))
         return env, errs, mh
     if d == "if_stmt":
         errs, mh = if_stmt(n, env)
@@ -155,9 +164,9 @@ def var_decl(n, env):
     name, e = n.children
     t, _, _, errs = expr(e, env)
     if env.in_current(idk(name)):
-        errs.append((ln(n), f"redeclaração de '{name}' no mesmo bloco"))
+        errs.append((ln(n, "P6"), f"redeclaração de '{name}' no mesmo bloco"))
     if t != "int" and not errs:
-        errs.append((ln(n), "tipo"))
+        errs.append((ln(n, "P8"), "tipo"))
     return env.add(idk(name), "var"), errs, 0
 
 
@@ -189,7 +198,7 @@ def foreach(n, env):
     errs = []
     for s in lst.children:
         if env.lookup(uc(s)) != "uc":
-            errs.append((ln(s), f"UC {s} não declarada"))
+            errs.append((ln(s, "P4"), f"UC {s} não declarada"))
     inner = env.enter().add(idk(it), "iter")
     be, bm = block(b, inner)
     return errs + be, len(lst.children) * bm
@@ -207,15 +216,15 @@ def check(tree):
             name = d.children[0]
             has_credits = any(c.data == "credits" for c in d.children[1:] if isinstance(c, Tree))
             if env.lookup(uc(name)) is not None:
-                errs.append((ln(d), f"UC {name} repetida"))
+                errs.append((ln(d, "P1"), f"UC {name} repetida"))
             if env.level == "uni" and not has_credits:
-                errs.append((ln(d), f"UC {name}: CREDITS obrigatório no nível UNIVERSITY"))
+                errs.append((ln(d, "P3"), f"UC {name}: CREDITS obrigatório no nível UNIVERSITY"))
             if env.level == "sec" and has_credits:
-                errs.append((ln(d), f"UC {name}: CREDITS não existe no nível SECONDARY"))
+                errs.append((ln(d, "P3"), f"UC {name}: CREDITS não existe no nível SECONDARY"))
             env = env.add(uc(name), "uc")
         elif d.data == "resource_decl":
             if nres >= 1:                   # P2: erro na linha do RESOURCE a mais
-                errs.append((ln(d), "mais do que um RESOURCE"))
+                errs.append((ln(d, "P2"), "mais do que um RESOURCE"))
             else:
                 limit = int(d.children[0])
             nres += 1
@@ -225,7 +234,7 @@ def check(tree):
     pe, mh = block(rest[-1].children[0], env)
     errs += pe
     if nres == 1 and mh > limit:
-        errs.append((ln(rest[-1]), f"horas garantidas ({mh}) excedem RESOURCE TIME ({limit})"))
+        errs.append((ln(rest[-1], "P11"), f"horas garantidas ({mh}) excedem RESOURCE TIME ({limit})"))
     return sorted(errs)
 
 

@@ -66,8 +66,8 @@ def resolve(tree):
     ref, info, scopes = {}, {}, [{}]
 
     def declare(tok, kind):
-        vid = f"{tok}@{tok.line}"
-        info[vid] = {"name": str(tok), "line": tok.line, "kind": kind}
+        vid = f"{tok}@{tok.line}:{tok.column}"     # a coluna distingue nomes na mesma linha
+        info[vid] = {"name": str(tok), "line": tok.line, "column": tok.column, "kind": kind}
         scopes[-1][str(tok)] = vid
         ref[id(tok)] = vid
 
@@ -143,10 +143,13 @@ class Program:
             self.cfg = build_cfg(self)
 
     def vname(self, vid):
-        """Nome legível de uma variável; mostra a linha se houver sombreamento."""
+        """Nome legível de uma variável; mostra a linha (e a coluna, se preciso) se houver sombreamento."""
         info = self.vars[vid]
         same = [v for v in self.vars if self.vars[v]["name"] == info["name"]]
-        return info["name"] if len(same) == 1 else f"{info['name']}@{info['line']}"
+        if len(same) == 1:
+            return info["name"]
+        same_line = [v for v in same if self.vars[v]["line"] == info["line"]]
+        return f"{info['name']}@{info['line']}" + (f":{info['column']}" if len(same_line) > 1 else "")
 
     def uses_of(self, n):
         out = set()
@@ -194,7 +197,7 @@ def build_cfg(P):
 
     def stmt(s, preds, ctrl):
         d = s.data
-        line = s.meta.line
+        line = cs.ln(s)          # linha + intervalo no texto
         if d == "var_decl":
             name, e = s.children
             n = node("basic", f"VAR {name} = {src(e)}", line, s, [P.ref[id(name)]], P.uses_of(e), ctrl)

@@ -71,7 +71,7 @@ O Ex7 é aceite pelo verificador sem erros: nenhuma das situações assinaladas 
 
 ## 5.2. Grafos de dependências da gramática de atributos
 
-As regras semânticas da secção 3.4 foram escritas em `parte2/visualizacao.py` como uma função por produção. Cada função regista as arestas `X.a → Y.b`, que significam que `Y.b` é calculado a partir de `X.a`. Ao todo são 31 produções, contando as produções de cópia `decl → …` e `stmt → …`, e 113 regras de avaliação.
+As regras semânticas da secção 3.4 foram escritas em `parte2/visualizacao.py` como uma função por produção. Cada função regista as arestas `X.a → Y.b`, que significam que `Y.b` é calculado a partir de `X.a`. Ao todo são 31 produções, contando as produções de cópia `decl → …` e `stmt → …`, e 124 regras de avaliação. Destas, 11 são constantes, como `expr.type = int` em `expr → INT`: não dependem de nenhum atributo, por isso não criam arestas nos grafos. As alternativas com regras iguais contam uma só vez (`+`, `-` e `*`; `AND` e `OR`).
 
 ### 5.2.1. Grafos locais das produções
 
@@ -96,14 +96,18 @@ As regras semânticas da secção 3.4 foram escritas em `parte2/visualizacao.py`
 
 Os atributos com mais dependências são as listas `errors`: cada condição de contexto acrescenta-lhes uma aresta, o que mostra o custo do esquema de restrições "acumular todos os erros". Os atributos mais usados são o nome dos identificadores e o ambiente, o que confirma que o `env` é o atributo central da AG (secção 4.3). O grau médio baixo (1,46) indica que cada regra depende, em média, de pouco mais de um atributo, o que favorece a manutenção.
 
-### 5.2.3. A AG é L-atribuída e não circular: verificação automática
+### 5.2.3. A AG é completa, L-atribuída e não circular: verificação automática
 
 A secção 3.5 afirmava que a AG é L-atribuída. O script **verifica-o aresta a aresta** em todas as produções, testando duas condições:
 
 1. um herdado de `Xⱼ` só depende de herdados do pai ou de atributos dos irmãos `X₁ … Xⱼ₋₁`;
 2. um sintetizado do pai só depende de atributos do próprio pai ou dos filhos.
 
-Resultado: **nenhuma aresta viola as condições**.
+Resultado: **nenhuma aresta viola as condições**. Como as condições valem em todas as produções, valem em qualquer árvore, e a AG é não circular (bem definida, no sentido do NB06).
+
+O script verifica também a **completude**: cada produção tem de definir todos os sintetizados do lado esquerdo e todos os herdados dos símbolos do lado direito, segundo a tabela 3.3. Não falta nenhuma regra, incluindo nos casos base (programa sem declarações e bloco vazio).
+
+**Limite desta verificação.** Os testes são feitos sobre a transcrição das regras da secção 3.4 em `parte2/visualizacao.py`, e não sobre o código do verificador, que está em funções recursivas. Provam propriedades da especificação. A correspondência com a implementação está na tabela 3.6 e é testada com os exemplos.
 
 Para os programas concretos, o script instancia as regras na árvore de cada exemplo e obtém o grafo de dependências da árvore. Sobre esse grafo verifica que é **acíclico**, porque existe uma ordenação topológica, que é uma ordem de avaliação. Verifica também que a **passagem única em profundidade** do verificador respeita todas as arestas. Nessa passagem, os herdados são calculados ao entrar num nó e os sintetizados ao sair.
 
@@ -123,7 +127,9 @@ O grafo `ag_instancia_mini` mostra esta instanciação para um programa de seis 
 
 ### 5.3.2. Grafo de fluxo de controlo (CFG)
 
-**Grafos:** `exN_cfg` (um nó por instrução) e `exN_cfg_blocos` (blocos básicos, construídos pela junção de instruções consecutivas, como no NB08). Os `IF` são losangos, os cabeçalhos de `FOR EACH` são hexágonos e a aresta de retorno do ciclo está a vermelho.
+**Grafos:** `exN_cfg` (um nó por instrução) e `exN_cfg_blocos` (blocos básicos, construídos pela junção de instruções consecutivas). Os `IF` são losangos, os cabeçalhos de `FOR EACH` são hexágonos e a aresta de retorno do ciclo está a vermelho.
+
+**A condição fica num nó próprio.** Na definição do NB08, um bloco básico é uma sequência máxima e a condição de um `IF` fecha o bloco anterior. Aqui, tal como no `Transformer` de extração do NB08, só se juntam instruções simples, e cada `IF` ou `FOR EACH` tem o seu nó. No Ex1, por exemplo, `VAR h = …` (B3) e o `IF` seguinte (B4) formariam um só bloco pela definição. A separação mostra melhor as decisões e não altera a complexidade ciclomática, porque acrescenta o mesmo número de nós e de arestas.
 
 | Métrica | Ex1 | Ex2 | Ex7 |
 |---|---|---|---|
@@ -196,10 +202,16 @@ A propriedade mais importante do domínio é a P11: as horas do plano não podem
 | Ex2 | 20 | ≥ 0 | [12, 27] | [12, 27] | **21** | **excede** |
 | Ex7 | 25 | ≥ 0 | [6, 100] | [6, 22] | **14** | cumpre |
 
-**Interpretação, nos termos do NB08:**
+**Interpretação, nos termos do NB08.** Para um detetor de erros, *sólido* significa que não deixa passar nenhuma violação real, e *completo* significa que tudo o que reporta é real. Para a propriedade "o plano não excede o `RESOURCE TIME`", em planos com horas positivas:
 
-* **`minHours` é uma sub-aproximação.** Nunca dá falsos positivos, mas deixa passar erros. O Ex2, apresentado na secção 1.4 como válido, **aloca 21 horas com apenas 20 disponíveis**: Matemática A 9 h, Física 8 h e Português 4 h. A AG não o deteta porque todas as horas dependem de `u.DIFFICULTY`.
-* **Os intervalos são uma sobre-aproximação.** Nunca deixam passar um excesso, mas dão falsos alarmes. No Ex1, o intervalo [9, 39] ultrapassa 30, mas o plano real tem 29 horas. A imprecisão vem de a análise não relacionar `u.CREDITS` com `u.DIFFICULTY` da mesma UC: combina os créditos de uma UC com a dificuldade de outra.
+| Análise | Sólida | Completa |
+|---|---|---|
+| AG (`minHours`) | não | sim |
+| Intervalos | sim | não |
+| Avaliação exata | sim | sim |
+
+* **A AG é completa, mas não é sólida.** O `minHours` só conta as horas garantidas: não dá falsos positivos, mas deixa passar erros. O Ex2, apresentado na secção 1.4 como válido, **aloca 21 horas com apenas 20 disponíveis**: Matemática A 9 h, Física 8 h e Português 4 h. A AG não o deteta porque todas as horas dependem de `u.DIFFICULTY`.
+* **Os intervalos são sólidos, mas não completos.** São uma sobre-aproximação: incluem todas as horas possíveis e também algumas impossíveis. Nunca deixam passar um excesso, mas dão falsos alarmes. No Ex1, o intervalo [9, 39] ultrapassa 30, mas o plano real tem 29 horas. A imprecisão vem de a análise não relacionar `u.CREDITS` com `u.DIFFICULTY` da mesma UC: combina os créditos de uma UC com a dificuldade de outra.
 * **Avaliar as condições torna a análise mais precisa.** No Ex7, a condição `base > 10` é sempre falsa, porque `base` vale [2, 2]. Ao descartar o ramo `STUDY u FOR 50 HOURS`, o intervalo passa de [6, 100] (falso alarme) para [6, 22], o que **prova** que o plano cumpre o limite. O ramo é marcado como inalcançável nos grafos `ex7_cfg` e `ex7_cfg_blocos`: é a simplificação de controlo por propagação de constantes do NB08.
 * **Aqui a análise exata é possível.** Nas linguagens gerais é indecidível, mas na *StudyLang* não há entrada de dados (todos os valores são constantes do programa) e os ciclos são limitados por listas literais. Os programas são, portanto, fechados e terminam sempre, e a avaliação exata é ela própria uma análise estática. Pela mesma razão, o domínio de intervalos dispensa *widening*: cada ciclo é percorrido um número conhecido de vezes.
 
@@ -248,4 +260,4 @@ A análise de fluxo só é feita sobre programas sem erros semânticos. Num prog
 * **Precisão do CFG.** O CFG inclui o caminho que salta o ciclo (lista vazia), que a gramática torna impossível. Algumas métricas, como o número de caminhos, contam-no.
 * **Divisão inteira.** Como no verificador da Parte I, `/` é a divisão inteira (`//` do Python). Os intervalos seguem a mesma semântica, mas um divisor cujo intervalo contenha 0 torna o resultado desconhecido (⊤).
 
-A solidez das análises é testada automaticamente (secção 6.6) com 150 programas aleatórios nos testes, e foi verificada também noutros 1000 programas gerados com outras sementes. Em todos, as horas exatas ficam dentro dos intervalos e o `minHours` da AG nunca as ultrapassa.
+Que os intervalos são sólidos e que o `minHours` é um limite inferior é testado automaticamente (secção 6.6) com 150 programas aleatórios nos testes, e foi verificada também noutros 1000 programas gerados com outras sementes. Em todos, as horas exatas ficam dentro dos intervalos e o `minHours` da AG nunca as ultrapassa.

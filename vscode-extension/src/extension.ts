@@ -1,183 +1,188 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 
-interface VerificationResult {
-  code: number;
-  stdout: string;
-  stderr: string;
+/** Registo devolvido por `studylang.py diagnosticar` (linhas e colunas começam em 1). */
+interface DiagnosticRecord {
+  message: string;
+  line: number;
+  column: number;
+  end_line: number;
+  end_column: number;
+  phase: string;
+  code: string;
+  severity: "error" | "warning" | "information";
 }
 
+const DEBOUNCE_MS = 300;
+
+const SEVERITY: Record<DiagnosticRecord["severity"], vscode.DiagnosticSeverity> = {
+  error: vscode.DiagnosticSeverity.Error,
+  warning: vscode.DiagnosticSeverity.Warning,
+  information: vscode.DiagnosticSeverity.Information
+};
+
 export function activate(context: vscode.ExtensionContext): void {
-  const diagnostics = vscode.languages.createDiagnosticCollection("studylang");
+  const collection = vscode.languages.createDiagnosticCollection("studylang");
   const output = vscode.window.createOutputChannel("StudyLang");
+  const timers = new Map<string, NodeJS.Timeout>();
+
+  /** Analisa o texto atual e publica os diagnósticos; devolve-os, ou undefined se já não servem. */
+  async function analyse(
+    document: vscode.TextDocument
+  ): Promise<vscode.Diagnostic[] | undefined> {
+    const version = document.version;
+    const records = await runFrontEnd(document);
+    // O documento pode ter mudado ou sido fechado enquanto o Python corria.
+    if (document.isClosed || document.version !== version) {
+      return undefined;
+    }
+    const diagnostics = records.map(toDiagnostic);
+    collection.set(document.uri, diagnostics);
+    return diagnostics;
+  }
+
+  function cancel(document: vscode.TextDocument): void {
+    const key = document.uri.toString();
+    clearTimeout(timers.get(key));
+    timers.delete(key);
+  }
+
+  /** Espera por uma pausa na escrita, para não lançar um processo por tecla. */
+  function schedule(document: vscode.TextDocument): void {
+    if (document.languageId !== "studylang") {
+      return;
+    }
+    cancel(document);
+    timers.set(
+      document.uri.toString(),
+      setTimeout(() => {
+        cancel(document);
+        analyse(document).catch((error) => {
+          collection.delete(document.uri);
+          output.appendLine(`Análise automática falhou: ${text(error)}`);
+        });
+      }, DEBOUNCE_MS)
+    );
+  }
 
   context.subscriptions.push(
-    diagnostics,
+    collection,
     output,
     vscode.commands.registerCommand("studylang.verify", async () => {
-      const editor = vscode.window.activeTextEditor;
-      if (!editor || editor.document.languageId !== "studylang") {
+      const document = vscode.window.activeTextEditor?.document;
+      if (document?.languageId !== "studylang") {
         void vscode.window.showInformationMessage(
           "Abre primeiro um ficheiro .study."
         );
         return;
       }
-
-      const document = editor.document;
-      if (document.isDirty) {
-        const choice = await vscode.window.showWarningMessage(
-          "O ficheiro tem alterações por guardar.",
-          "Guardar e verificar"
-        );
-        if (choice !== "Guardar e verificar") {
-          return;
-        }
-        if (!(await document.save())) {
-          return;
-        }
-      }
-
-      if (document.uri.scheme !== "file") {
-        void vscode.window.showErrorMessage(
-          "A validação StudyLang só suporta ficheiros locais."
-        );
-        return;
-      }
-
-      const workspace = vscode.workspace.getWorkspaceFolder(document.uri);
-      if (!workspace) {
-        void vscode.window.showErrorMessage(
-          "Abre a pasta do projeto StudyLang no VS Code antes de validar."
-        );
-        return;
-      }
-
-      const scriptPath = path.join(workspace.uri.fsPath, "studylang.py");
-      if (!fs.existsSync(scriptPath)) {
-        void vscode.window.showErrorMessage(
-          "Não encontrei studylang.py na pasta aberta. Abre a raiz do projeto."
-        );
-        return;
-      }
-
-      const pythonPath = vscode.workspace
-        .getConfiguration("studylang")
-        .get<string>("pythonPath", "python");
-
+      cancel(document);
       try {
-        const result = await runVerifier(
-          pythonPath,
-          scriptPath,
-          document.uri.fsPath,
-          workspace.uri.fsPath
-        );
-        const problems = parseDiagnostics(result.stdout, document);
-        diagnostics.set(document.uri, problems);
-
-        output.clear();
-        output.appendLine(result.stdout.trimEnd());
-        if (result.stderr.trim()) {
-          output.appendLine(result.stderr.trimEnd());
-        }
-
-        if (result.code !== 0 && problems.length === 0) {
-          output.show(true);
-          void vscode.window.showErrorMessage(
-            `O verificador terminou com código ${result.code} sem diagnósticos reconhecidos. Consulta o canal StudyLang.`
-          );
-        } else if (problems.length > 0) {
-          output.show(true);
-          void vscode.window.showWarningMessage(
-            `StudyLang encontrou ${problems.length} problema(s).`
-          );
-        } else {
-          void vscode.window.showInformationMessage(
-            "StudyLang: sintaxe e semântica válidas."
-          );
+        const diagnostics = await analyse(document);
+        if (diagnostics) {
+          void vscode.window.showInformationMessage(summary(diagnostics));
         }
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : String(error);
         void vscode.window.showErrorMessage(
-          `Não foi possível executar o verificador StudyLang: ${message}`
+          `Não foi possível analisar o ficheiro: ${text(error)}`
         );
       }
     }),
+    vscode.workspace.onDidOpenTextDocument(schedule),
+    vscode.workspace.onDidChangeTextDocument((event) => schedule(event.document)),
     vscode.workspace.onDidCloseTextDocument((document) => {
-      diagnostics.delete(document.uri);
-    })
+      cancel(document);
+      collection.delete(document.uri);
+    }),
+    { dispose: () => timers.forEach((timer) => clearTimeout(timer)) }
   );
+
+  vscode.workspace.textDocuments.forEach(schedule);
 }
 
-function runVerifier(
-  pythonPath: string,
-  scriptPath: string,
-  filePath: string,
-  cwd: string
-): Promise<VerificationResult> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      pythonPath,
-      [scriptPath, "verificar", filePath],
-      { cwd, encoding: "utf8" },
-      (error, stdout, stderr) => {
-        if (!error) {
-          resolve({ code: 0, stdout, stderr });
-        } else if (typeof error.code === "number") {
-          resolve({ code: error.code, stdout, stderr });
-        } else {
-          reject(error);
-        }
-      }
+/** Envia o texto do editor (mesmo por guardar) para o Python e lê os diagnósticos em JSON. */
+function runFrontEnd(document: vscode.TextDocument): Promise<DiagnosticRecord[]> {
+  const root = findProjectRoot(document);
+  if (!root) {
+    return Promise.reject(
+      new Error("não encontrei studylang.py; abre a pasta do projeto StudyLang.")
     );
+  }
+  const python = vscode.workspace
+    .getConfiguration("studylang")
+    .get<string>("pythonPath", "python");
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(python, [path.join(root, "studylang.py"), "diagnosticar", "-"], {
+      cwd: root,
+      env: { ...process.env, PYTHONIOENCODING: "utf-8" }
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+    child.stdin.on("error", () => undefined); // o motivo chega por "error" ou "close"
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code !== 0) {
+        reject(new Error(stderr.trim() || `o Python terminou com o código ${code}`));
+        return;
+      }
+      try {
+        resolve(JSON.parse(stdout) as DiagnosticRecord[]);
+      } catch (error) {
+        reject(error);
+      }
+    });
+    child.stdin.end(document.getText(), "utf8");
   });
 }
 
-function parseDiagnostics(
-  output: string,
-  document: vscode.TextDocument
-): vscode.Diagnostic[] {
-  const diagnostics: vscode.Diagnostic[] = [];
-  const lines = document.getText().split(/\r?\n/);
-  const syntaxError = output.match(
-    /erro sintático na linha (\d+), coluna (\d+): ([^\r\n]+)/
-  );
-
-  if (syntaxError) {
-    const line = clamp(Number(syntaxError[1]) - 1, 0, lines.length - 1);
-    const startCharacter = clamp(
-      Number(syntaxError[2]) - 1,
-      0,
-      lines[line].length
-    );
-    const endCharacter = Math.min(startCharacter + 1, lines[line].length);
-    diagnostics.push(
-      new vscode.Diagnostic(
-        new vscode.Range(line, startCharacter, line, endCharacter),
-        syntaxError[3],
-        vscode.DiagnosticSeverity.Error
-      )
-    );
-    return diagnostics;
+/** Procura studylang.py nas pastas acima do ficheiro e depois nas pastas abertas. */
+function findProjectRoot(document: vscode.TextDocument): string | undefined {
+  const candidates: string[] = [];
+  if (document.uri.scheme === "file") {
+    let folder = path.dirname(document.uri.fsPath);
+    while (!candidates.includes(folder)) {
+      candidates.push(folder);
+      folder = path.dirname(folder);
+    }
   }
-
-  const semanticError = /^\s*✖\s*l\.(\d+):\s*(.+)$/gm;
-  for (const match of output.matchAll(semanticError)) {
-    const line = clamp(Number(match[1]) - 1, 0, lines.length - 1);
-    diagnostics.push(
-      new vscode.Diagnostic(
-        new vscode.Range(line, 0, line, lines[line].length),
-        match[2],
-        vscode.DiagnosticSeverity.Error
-      )
-    );
+  for (const folder of vscode.workspace.workspaceFolders ?? []) {
+    candidates.push(folder.uri.fsPath);
   }
-
-  return diagnostics;
+  return candidates.find((folder) => fs.existsSync(path.join(folder, "studylang.py")));
 }
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max);
+/** As posições do VS Code começam em 0; as do Lark começam em 1. */
+function toDiagnostic(record: DiagnosticRecord): vscode.Diagnostic {
+  const diagnostic = new vscode.Diagnostic(
+    new vscode.Range(
+      record.line - 1,
+      record.column - 1,
+      record.end_line - 1,
+      record.end_column - 1
+    ),
+    record.message,
+    SEVERITY[record.severity]
+  );
+  diagnostic.source = `StudyLang ${record.phase}`;
+  diagnostic.code = record.code;
+  return diagnostic;
+}
+
+function summary(diagnostics: vscode.Diagnostic[]): string {
+  const count = (severity: vscode.DiagnosticSeverity) =>
+    diagnostics.filter((d) => d.severity === severity).length;
+  const errors = count(vscode.DiagnosticSeverity.Error);
+  const warnings = count(vscode.DiagnosticSeverity.Warning);
+  return errors + warnings === 0
+    ? "StudyLang: plano válido, sem erros nem avisos."
+    : `StudyLang: ${errors} erro(s) e ${warnings} aviso(s). Consulta a vista Problemas.`;
+}
+
+function text(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

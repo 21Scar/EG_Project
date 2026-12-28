@@ -165,19 +165,27 @@ O ficheiro `resultados/grafos/analise.md` tem as tabelas e os números. A interp
 python -m unittest discover -s tests -v
 ```
 
-**Resultado esperado:** 16 testes, todos `ok`, em poucos segundos.
+**Resultado esperado:** 30 testes, todos `ok`, em poucos segundos.
 
 Os testes da classe `TestPropriedades` correm sobre 150 programas válidos gerados aleatoriamente, com semente fixa para que os resultados sejam reprodutíveis. Verificam que:
 - o *pretty-printer* é o inverso do parser;
 - a otimização e a planificação preservam o significado do plano;
 - a otimização é idempotente;
-- as análises são sólidas, ou seja, as horas exatas ficam sempre dentro dos intervalos.
+- os intervalos são sólidos, ou seja, as horas exatas ficam sempre dentro dos intervalos.
+
+Os testes da classe `TestRegressoes` cobrem erros já corrigidos e comparam os resultados com um avaliador independente, que não partilha código com a análise.
 
 Para ver um dos programas gerados:
 
 ```bash
 python -c "import sys; sys.path.insert(0,'tests'); import test_studylang as t; print(t.RANDOM[0])"
 ```
+
+---
+
+## Passo 4b (opcional): extensão VS Code
+
+Mostra os mesmos erros e avisos no editor, enquanto se escreve. Requer Node.js. As instruções estão em [vscode-extension/README.md](vscode-extension/README.md).
 
 ---
 

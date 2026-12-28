@@ -119,7 +119,7 @@ class Interp:
         if d == "mul":
             return i_mul(a, b)
         if b[0] <= 0 <= b[1] and not (b == (0, 0) and e.children[1].data == "num"):
-            self.div_zero.append((e.meta.line, b == (0, 0), ir.src(e), dict(it)))
+            self.div_zero.append((cs.ln(e), b == (0, 0), ir.src(e), dict(it)))
         return i_div(a, b)
 
     # ---- condições (lógica de três valores) ----
@@ -177,8 +177,8 @@ class Interp:
                 uc = str(t)[1:-1] if t.type == "STRING" else it[self.P.ref[id(t)]][0]
                 self.per_uc[uc] += h[0]
                 self.trace.append((uc, h[0]))
-                if h[0] <= 0:
-                    self.nonpositive.append((s.meta.line, uc, h[0]))
+                if -INF < h[0] <= 0:             # com divisão por zero já há o erro DIV_ZERO
+                    self.nonpositive.append((cs.ln(s), uc, h[0]))
             return st
         if d == "if_stmt":
             res = "?" if self.mode == "nocond" else self.evc(s.children[0], st, it)
@@ -266,7 +266,8 @@ def analyse(P):
         for lab, val in (("V", "T"), ("F", "F")):
             if ai and val not in ai and "?" not in ai:
                 for v in G.successors(n):
-                    if lab in G.edges[n, v].get("label", "").split("/"):
+                    # num IF vazio os dois ramos são a mesma aresta (V/F), que continua possível
+                    if set(G.edges[n, v].get("label", "").split("/")) == {lab}:
                         infeasible.add((n, v))
             if ee and val not in ee:
                 never.append((n, lab))
@@ -288,7 +289,8 @@ def diagnostics(P, R=None):
     R = R or analyse(P)
     G = P.cfg
     ex, iv = R["interp"]["exact"], R["interp"]["interval"]
-    plan_line = P.tree.children[-1].meta.line
+    plan_line = cs.ln(P.tree.children[-1])
+    uc_pos = {str(d.children[0])[1:-1]: cs.ln(d) for d in P.tree.children[2:-1] if d.data == "uc_decl"}
     h = ex.hours
     ag_flagged = any("RESOURCE TIME" in m for _, _, _, m in out)
     if P.limit is not None and h[0] > P.limit and not ag_flagged:
@@ -324,7 +326,7 @@ def diagnostics(P, R=None):
                         f"o ramo {lab} de `{G.nodes[n]['text']}` nunca é executado com as UCs deste plano"))
     for uc in P.ucs:
         if ex.per_uc.get(uc, 0) == 0:
-            out.append(("aviso", P.tree.children[-1].meta.line, "UC_SEM_ESTUDO",
+            out.append(("aviso", uc_pos[uc], "UC_SEM_ESTUDO",
                         f"a UC \"{uc}\" está declarada mas não tem horas no plano"))
     rank = {"erro": 0, "aviso": 1, "info": 2}
     return sorted(out, key=lambda d: (d[1] or 0, rank[d[0]]))
