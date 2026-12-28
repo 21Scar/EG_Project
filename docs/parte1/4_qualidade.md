@@ -16,7 +16,7 @@ A linguagem foi avaliada segundo os fatores internos de qualidade do NB7.
 
 **Escalabilidade.** Em planos com muitas UCs, é preciso repetir os nomes das UCs em cada `FOR EACH`, porque não há forma de iterar sobre todas as UCs declaradas.
 
-**Fiabilidade.** O verificador deteta 11 tipos de erro semântico (P1 a P11), como UCs não declaradas, variáveis usadas fora do seu âmbito ou horas que excedem o `RESOURCE TIME`. No entanto, alguns erros escapam (ver 4.4).
+**Fiabilidade.** O verificador deteta 11 tipos de erro semântico (P1 a P11), como UCs não declaradas, variáveis usadas fora do seu âmbito ou horas que excedem o `RESOURCE TIME`. Os erros que escapam à AG, como as horas calculadas com variáveis, são detetados pela análise estática da Parte II (ver 4.4).
 
 **Modularidade.** Não existem funções, módulos nem imports. Para o domínio, isto é aceitável, porque um plano de estudo é normalmente pequeno (um semestre com poucas UCs).
 
@@ -62,41 +62,40 @@ As métricas foram calculadas com o script `parte1/metricas_gramatica.py`, basea
 
 **Clareza dos nomes.** A maioria dos nomes vem dos conceitos que representam (`errors`, `minHours`, `limit`). Alguns são abreviaturas, como `env` (ambiente) e `nres_in` / `nres_out` (número de declarações `RESOURCE` já vistas antes e depois de cada declaração).
 
-## 4.4. Limitações e Melhorias Propostas
+## 4.4. Limitações e Melhorias
 
-**Variáveis não contam para as horas.** O verificador não deteta que `VAR h = 10` seguido de `STUDY "Matematica" FOR h HOURS` excede `RESOURCE TIME 5 HOURS`.
+A avaliação da Parte I identificou sete limitações. A Parte II resolveu quatro delas, sem alterar a gramática nem a gramática de atributos. As outras três são da própria linguagem e continuam em aberto.
 
-Isto acontece porque uma variável tem sempre `const = false`, ou seja, o verificador não sabe o valor da variável. Por isso, o `STUDY` conta 0 horas para o `minHours`.
+| Limitação | Estado | Como se resolveu, ou melhoria proposta |
+|---|---|---|
+| Variáveis não contam para as horas | resolvida | avaliação exata das horas (secção 5.4) |
+| Horas que dependem de `u.CREDITS` ou `u.DIFFICULTY` não contam para o limite | resolvida | o corpo do `FOR EACH` é avaliado uma vez por UC (secção 5.4) |
+| Mensagens de erro sintático pouco informativas | resolvida | a mensagem indica a posição e os tokens esperados (secção 7.3) |
+| Divisão por zero só detetada com divisor constante | resolvida | diagnóstico `DIV_ZERO` (secção 5.6) |
+| Condições sem agrupamento | em aberto | permitir parênteses nas condições |
+| Só números inteiros e sem noção de dias | em aberto | números decimais e um limite diário de horas |
+| É preciso repetir os nomes das UCs em cada `FOR EACH` | em aberto | permitir iterar sobre todas as UCs declaradas |
 
-É uma escolha conservadora: o verificador só conta as horas que tem a certeza que são alocadas, para nunca dar falsos positivos (erros que não existem).
+### 4.4.1. Limitações resolvidas na Parte II
 
-**Melhoria:** guardar no ambiente (`env`) o valor das variáveis declaradas com um valor constante (propagação de constantes).
+**Horas que dependem de variáveis ou de atributos.** Com `VAR h = 10`, `STUDY "Matematica" FOR h HOURS` e `RESOURCE TIME 5 HOURS`, a AG não deteta o excesso. Para ela, uma variável tem sempre `const = false`, por isso o `STUDY` conta 0 horas para o `minHours`. É uma escolha conservadora: só conta as horas garantidas, para nunca acusar um erro que não existe. A Parte II mantém essa verificação e acrescenta-lhe a avaliação exata do plano, que assinala as 10 horas com o diagnóstico `HORAS`.
 
-**Condições sem agrupamento.** A linguagem não permite parênteses à volta de condições, por exemplo `(A OR B) AND C`. O programa dá erro sintático, porque o parser, ao ver `(`, espera uma expressão aritmética e não uma comparação.
+**Divisão por zero.** A AG deteta `10 / 0` e `5 / (2 - 2)`, mas não `10 / (u.DIFFICULTY - 2)`, que só falha para algumas UCs. A avaliação exata deteta este caso e indica a UC.
 
-É possível escrever o mesmo usando a precedência `AND` > `OR`: `A AND C OR B AND C`. No entanto, a condição fica mais longa e menos legível, e `C` tem de ser repetido.
+**Mensagens de erro sintático.** Antes diziam só "token inesperado". Agora indicam o que foi encontrado, o que era esperado e a coluna, na linha de comandos e no editor.
 
-**Melhoria:** permitir parênteses nas condições.
+### 4.4.2. Limitações em aberto
 
-**Mensagens de erro sintático pouco informativas.** No caso acima, o erro diz apenas “token inesperado”, sem indicar o que era esperado naquele ponto.
+**Condições sem agrupamento.** A linguagem não permite parênteses à volta de condições, por exemplo `(A OR B) AND C`. O programa dá erro sintático, porque o parser, ao ver `(`, espera uma expressão aritmética e não uma comparação. É possível escrever o mesmo usando a precedência `AND` > `OR`: `A AND C OR B AND C`. No entanto, a condição fica mais longa e menos legível, e `C` tem de ser repetido.
 
-**Melhoria:** mostrar na mensagem os tokens que seriam aceites naquele ponto, informação que o Lark já fornece.
+**Inteiros e sem dias.** Não se pode escrever `1.5 HOURS`, e o plano só tem um limite total de horas. Um limite diário exigiria a noção de dia na linguagem e uma nova condição de contexto.
 
-**Resumo das limitações.**
+**Repetição dos nomes das UCs.** Cada `FOR EACH` lista as UCs uma a uma. Num plano com muitas UCs isto é repetitivo, e é fácil esquecer uma. A Parte II atenua o problema com o aviso `UC_SEM_ESTUDO`, que assinala as UCs declaradas sem horas no plano.
 
-| Limitação | Melhoria proposta |
-|---|---|
-| Variáveis não contam para as horas | Guardar no ambiente o valor das variáveis constantes (propagação de constantes) |
-| Condições sem agrupamento | Permitir parênteses nas condições |
-| Mensagens de erro sintático pouco informativas | Mostrar os tokens que seriam aceites naquele ponto |
-| Horas que dependem de `u.CREDITS` ou `u.DIFFICULTY` não contam para o limite | Avaliar o corpo do `FOR EACH` uma vez por UC da lista |
-| Só existem números inteiros | Acrescentar números decimais (por exemplo `1.5 HOURS`) |
-| Não há limite diário de horas (por exemplo, 24 h por dia) | Acrescentar a noção de dias ao plano e uma condição de contexto para o limite |
-| É preciso repetir os nomes das UCs em cada `FOR EACH` | Permitir iterar sobre todas as UCs declaradas |
 ## 4.5. Síntese
 
 Em resumo, a StudyLang é adequada ao domínio do planeamento de estudo: as suas construções (`UC`, `STUDY … FOR … HOURS`, `RESOURCE TIME`, `LEVEL`) correspondem diretamente aos conceitos do estudante, e a linguagem tem uma só forma de repetir e de decidir, o que a torna fácil de aprender.
 
-A gramática é pequena (57 produções), sem ambiguidade (o parser LALR(1) é construído sem conflitos) e com poucas dependências entre símbolos, o que facilita a sua manutenção. A gramática de atributos é L-atribuída e avalia-se numa só passagem, reportando todos os erros de uma vez.
+A gramática é pequena (57 produções), sem ambiguidade (o parser LALR(1) é construído sem conflitos, confirmado com o modo `strict` do Lark) e com poucas dependências entre símbolos, o que facilita a sua manutenção. A gramática de atributos é L-atribuída e avalia-se numa só passagem, reportando todos os erros de uma vez.
 
-Os principais pontos fracos são a falta de documentação, a necessidade de repetir os nomes das UCs em planos grandes e algumas verificações que deixam escapar erros, como as horas atribuídas através de variáveis. As melhorias propostas na secção 4.4 seriam um bom ponto de partida para a Parte II do projeto.
+Os principais pontos fracos são a falta de documentação, a necessidade de repetir os nomes das UCs em planos grandes e as condições sem parênteses. As verificações que deixavam escapar erros, como as horas atribuídas através de variáveis, foram completadas pela análise estática da Parte II (secção 4.4).

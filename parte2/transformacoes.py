@@ -274,7 +274,8 @@ def _dce_pass(P, log):
 
 
 def optimize(source, max_rounds=10):
-    """Aplica os passos até ao ponto fixo. Devolve (código, registo das alterações, nº de rondas)."""
+    """Aplica os passos até ao ponto fixo. Devolve (código, registo das alterações, nº de rondas).
+    Lança ValueError se o plano tiver um erro que só se vê depois de propagar as constantes."""
     P = ir.Program("original", source)
     if not P.valid:
         raise ValueError(f"programa com erros semânticos: {P.errors}")
@@ -287,6 +288,11 @@ def optimize(source, max_rounds=10):
         for step in (_fold_pass, _dce_pass):
             n = len(log)
             new_tree = step(ir.Program("passo", None, tree=tree), log)
+            # Com as constantes propagadas a AG pode ver erros que antes não via (P9, P10, P11).
+            errors = cs.check(new_tree)
+            if errors:
+                raise ValueError("a propagação de constantes revelou erros no plano: "
+                                 + "; ".join(f"l.{ln}: {m}" for ln, m in errors))
             new = pretty(new_tree)
             if new != current:
                 changed, tree, current = True, new_tree, new
@@ -324,6 +330,8 @@ def plan_table(source):
     if not P.valid:
         raise ValueError(f"programa com erros semânticos: {P.errors}")
     ex = analise.exact(P)
+    if ex.div_zero:
+        raise ValueError("o plano tem uma divisão por zero em tempo de execução")
     per = hours_per_uc(ex.trace)
     total = sum(per.values())
     rows = []

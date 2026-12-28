@@ -19,7 +19,8 @@ EG_Project/
 ├── parte1/                ← CÓDIGO DA PARTE I: a linguagem
 │   ├── gramatica.lark          sintaxe da StudyLang
 │   ├── verificador.py          parser + gramática de atributos (regras P1–P11)
-│   └── metricas_gramatica.py   métricas de qualidade da gramática
+│   ├── metricas_gramatica.py   métricas de qualidade da gramática
+│   └── fragmento_larkag.py     fragmento da gramática de atributos em LarkAG (comparação)
 │
 ├── parte2/                ← CÓDIGO DA PARTE II: grafos, validação e transformações
 │   ├── representacoes_intermedias.py   constrói os grafos de cada plano (CFG, DFG, PDG)
@@ -67,10 +68,9 @@ O guia completo para instalar, testar e rever o projeto está em [COMO_TESTAR.md
 
 ## Extensão para VS Code
 
-Existe uma extensão local para ficheiros `.study`, com realce de sintaxe e o
-comando **StudyLang: Verificar ficheiro**. Para a executar em modo de
-desenvolvimento, segue as instruções em
-[vscode-extension/README.md](vscode-extension/README.md).
+Existe uma extensão local para ficheiros `.study`, com realce de sintaxe e com os erros e avisos
+assinalados enquanto se escreve (sintaxe, gramática de atributos e análise estática). As instruções
+estão em [vscode-extension/README.md](vscode-extension/README.md).
 
 ## 1. A linguagem
 
@@ -118,7 +118,7 @@ PLAN {
 - **Sem *dangling else*.** Os corpos de `IF`/`ELSE` são sempre blocos com chavetas, e o `ELSE IF` é `ELSE` seguido de um `if_stmt`.
 - **Precedência na gramática.** `* /` têm precedência sobre `+ -`, ambos associativos à esquerda. Nas condições, `NOT` > `AND` > `OR`.
 - **Atributos só através de iterador.** `u.CREDITS` e `u.DIFFICULTY` só são válidos quando `u` é o iterador de um `FOR EACH`.
-- **LALR(1) sem conflitos.** O Lark constrói a tabela sem conflitos, por isso a gramática não é ambígua.
+- **LALR(1) sem conflitos.** Confirmado com o modo `strict` do Lark, por isso a gramática não é ambígua.
 - **Lexer `basic`.** Com o lexer contextual (o *default*), uma palavra reservada seria aceite como nome (`VAR STUDY = 1`). Com o `basic`, as palavras reservadas são de facto reservadas.
 - **Comentários** de linha `//` e espaços em branco são ignorados.
 
@@ -146,7 +146,7 @@ Propriedades verificadas:
 
 `minHours` é um limite inferior das horas que o plano aloca com certeza: só conta valores constantes, por isso a verificação P11 nunca dá falsos positivos.
 
-A gramática é **L-atribuída**: os herdados dependem só do pai e dos irmãos à esquerda. Por isso, todos os atributos são avaliados numa única passagem em profundidade, da esquerda para a direita. O `parte1/verificador.py` implementa essa passagem com funções recursivas, uma por grupo de produções. Não usámos o `LarkAG`. A correspondência entre regras e funções está na secção 3.6 da fase 3.
+A gramática é **L-atribuída**: os herdados dependem só do pai e dos irmãos à esquerda. Por isso, todos os atributos são avaliados numa única passagem em profundidade, da esquerda para a direita. O `parte1/verificador.py` implementa essa passagem com funções recursivas, uma por grupo de produções. Não usámos o `LarkAG`; a razão, com um fragmento comparativo, está na [secção 3.7](docs/parte1/3_semantica_gramatica_de_atributos.md). A correspondência entre regras e funções está na secção 3.6 da fase 3.
 
 ## 4. Como testar
 
@@ -201,6 +201,7 @@ Toda a Parte II é usada através de `studylang.py` (ver a [fase 7](docs/parte2/
 ```bash
 python studylang.py verificar  FICHEIRO               # sintaxe + gramática de atributos (Parte I)
 python studylang.py analisar   FICHEIRO [--md|--json]  # análise estática e diagnósticos
+python studylang.py diagnosticar FICHEIRO             # diagnósticos em JSON (usado pela extensão VS Code)
 python studylang.py grafos     FICHEIRO [-o PASTA]     # AST, CFG, DFG, PDG
 python studylang.py otimizar   FICHEIRO [-o SAIDA]     # transformação que preserva o plano
 python studylang.py planificar FICHEIRO [--agregar]    # plano desenrolado
@@ -208,7 +209,7 @@ python studylang.py exportar   FICHEIRO [--formato md|csv|json]
 python studylang.py relatorio  FICHEIRO [-o PASTA]     # página HTML com tudo
 ```
 
-- **Representações intermédias ([fase 5](docs/parte2/5_grafos_e_analise_estatica.md)):** CFG por instrução e por blocos básicos, DFG (*reaching definitions*), PDG e *slicing*. `python studylang.py grafos-todos` gera em `resultados/grafos/` os 25 grafos dos exemplos, mais os da gramática e da AG (NB07). O ficheiro `resultados/grafos/index.html` mostra-os no browser.
+- **Representações intermédias ([fase 5](docs/parte2/5_grafos_e_analise_estatica.md)):** CFG por instrução e por blocos básicos, DFG (*reaching definitions*), PDG e *slicing*. `python studylang.py grafos-todos` gera em `resultados/grafos/` 25 grafos: 15 dos exemplos (5 por programa), 1 da gramática e 9 da AG (NB07). O ficheiro `resultados/grafos/index.html` mostra-os no browser.
 - **Análise estática (fase 5):** as horas do plano são calculadas com a AG (`minHours`), com intervalos (interpretação abstrata) e com avaliação exata. Isto mostra que o Ex2 aloca 21 horas com 20 disponíveis. Os diagnósticos detetam também divisões por zero em tempo de execução, condições constantes, código inalcançável, definições mortas, instruções sem efeito e UCs sem estudo.
 - **Transformações ([fase 6](docs/parte2/6_transformacoes.md)):**
   - otimização (propagação e dobragem de constantes, eliminação de ramos e de código morto);
@@ -216,7 +217,7 @@ python studylang.py relatorio  FICHEIRO [-o PASTA]     # página HTML com tudo
   - exportação para Markdown, CSV ou JSON.
 
   A correção é verificada pela igualdade do significado, isto é, da sequência de sessões.
-- **Testes:** `python -m unittest discover -s tests` corre 16 testes. Incluem propriedades verificadas em 150 programas válidos gerados aleatoriamente: *pretty-printer* inverso do parser, transformações que preservam o significado e análises sólidas.
+- **Testes:** `python -m unittest discover -s tests` corre 30 testes. Incluem propriedades verificadas em 150 programas válidos gerados aleatoriamente: *pretty-printer* inverso do parser, transformações que preservam o significado e intervalos que contêm sempre as horas exatas. Os resultados são também comparados com um avaliador independente.
 
 ## 7. Limitações conhecidas e melhorias possíveis
 

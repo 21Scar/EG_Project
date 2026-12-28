@@ -51,6 +51,7 @@ python studylang.py --help
 |---|---|
 | `verificar FICH` | parse e gramática de atributos (Parte I); código de saída 1 se houver erros |
 | `analisar FICH [--md \| --json]` | métricas do CFG, dependências, horas (AG / intervalos / exata) e diagnósticos |
+| `diagnosticar FICH` (ou `-` para ler do stdin) | todos os diagnósticos em JSON, com intervalo, fase, código e gravidade; é o que a extensão VS Code usa |
 | `grafos FICH [-o PASTA]` | AST anotada, CFG, CFG de blocos, DFG e PDG em DOT, mais `index.html` |
 | `otimizar FICH [-o SAIDA]` | programa otimizado; o registo e a verificação de equivalência vão para stderr |
 | `planificar FICH [--agregar] [-o SAIDA]` | plano desenrolado; volta a verificar o resultado com a AG |
@@ -108,25 +109,45 @@ O enunciado pede que se expliquem as alterações à Parte I:
 * **Reorganização do repositório.** O código passou a estar em duas pastas, `parte1/` e `parte2/`, a documentação em `docs/parte1/` e `docs/parte2/`, e os ficheiros gerados em `resultados/`. Alguns ficheiros mudaram de nome para dizerem melhor o que contêm: `check_studylang.py` → `parte1/verificador.py`, `studylang.lark` → `parte1/gramatica.lark`, `metricas.py` → `parte1/metricas_gramatica.py`. A lógica do verificador não mudou.
 * **Exemplos em ficheiros.** Os exemplos passaram das *strings* do verificador para `exemplos/*.study`, e o verificador lê-os daí. O resultado de `python studylang.py exemplos` é o mesmo que o antigo `python check_studylang.py`.
 * **Mensagens de erro sintático.** Indicam agora os tokens esperados e a posição (melhoria proposta na secção 4.4).
+* **Posição dos erros.** O verificador guardava só a linha. Agora guarda também o intervalo no texto e o código da propriedade violada (P1 a P11), para que um editor possa sublinhar o sítio exato. As regras e as mensagens são as mesmas.
 * **Gramática e AG sem alterações.** As novas verificações (P11 exata, divisão por zero em tempo de execução, horas ≤ 0 calculadas) foram acrescentadas como **análise estática**, em `analise_estatica.diagnostics`, e não como regras da AG. Assim, a AG continua L-atribuída e de uma passagem, e as verificações mais caras ficam numa camada própria.
 * **Ex2.** A análise mostrou que o Ex2, apresentado na Parte I como válido, aloca 21 horas com 20 disponíveis. O exemplo foi mantido sem alterações porque mostra bem a diferença entre a verificação da AG e a análise estática.
 
 ## 7.5. Extensão para VS Code
 
-Foi acrescentada uma extensão local para ficheiros `.study`, em
-`vscode-extension/`. A extensão associa a extensão de ficheiro à linguagem
-StudyLang, fornece realce de sintaxe e disponibiliza o comando
-**StudyLang: Verificar ficheiro**. O comando executa `studylang.py verificar`,
-reutilizando o parser e a gramática de atributos existentes; os erros
-reconhecidos são publicados na vista **Problemas** do VS Code. O canal
-**StudyLang** apresenta também a saída completa do verificador.
+A pasta `vscode-extension/` contém uma extensão para ficheiros `.study`, com a arquitetura apresentada no NB09: o editor trata do documento e da apresentação, e toda a análise fica no Python.
 
-A extensão é implementada em TypeScript e chama a CLI como processo local, sem
-reimplementar a semântica da linguagem. Para a executar em modo de
-desenvolvimento, é necessário instalar as dependências Python do projeto, abrir
-`vscode-extension/` no VS Code, executar `npm install` e `npm run compile`, e
-carregar em `F5`. A configuração de desenvolvimento abre a raiz do projeto
-numa janela **Extension Development Host**. A extensão valida sob pedido e
-solicita guardar o ficheiro se este tiver alterações por guardar; ainda não
-valida automaticamente enquanto se escreve. Instruções detalhadas estão em
-[`vscode-extension/README.md`](../../vscode-extension/README.md).
+```text
+ editor VS Code                                    Python
+┌────────────────────────┐  texto (stdin)   ┌──────────────────────────────┐
+│ extension.ts           │ ───────────────► │ studylang.py diagnosticar -  │
+│ converte cada registo  │                  │ sintaxe + AG + análise       │
+│ num Diagnostic         │ ◄─────────────── │ estática                     │
+└────────────────────────┘  JSON (stdout)   └──────────────────────────────┘
+```
+
+**O que oferece:**
+
+* **Realce de sintaxe**, com uma gramática TextMate declarativa. Funciona mesmo quando o programa tem erros, porque não depende do parser.
+* **Diagnósticos enquanto se escreve**, sublinhados no texto e listados na vista **Problemas**. Incluem os erros léxicos e sintáticos, as 11 propriedades da AG e a análise estática da Parte II. No Ex2, por exemplo, aparecem o excesso de horas e os dois avisos de código sem efeito.
+* **Comando StudyLang: Verificar ficheiro**, que analisa logo e mostra um resumo.
+
+**Formato dos registos.** Cada diagnóstico é um registo com mensagem, intervalo, fase, código e gravidade:
+
+```json
+{"message": "divisão por zero", "line": 23, "column": 13, "end_line": 23, "end_column": 19,
+ "phase": "semantic", "code": "P9", "severity": "error"}
+```
+
+A fase é `lexical`, `syntactic`, `semantic` ou `static-analysis`. O código não depende do texto da mensagem: P1 a P11 na AG e os códigos da secção 5.6 na análise estática. Num `IF`, `FOR EACH` ou `PLAN`, que ocupam várias linhas, só se assinala a primeira.
+
+**Decisões de implementação:**
+
+* A extensão espera 300 ms sem alterações antes de lançar o Python, para não criar um processo por tecla.
+* Só publica um resultado se o documento ainda estiver na versão que foi analisada.
+* As posições do Lark começam em 1 e as do VS Code em 0, por isso são convertidas.
+* O texto segue pelo stdin, e por isso não é preciso guardar o ficheiro.
+
+**Limitações.** Há um processo Python por análise, e cada análise recomeça do zero. O parser para no primeiro erro sintático. Não há *hover*, navegação para a declaração nem *outline*; o passo natural seguinte seria um servidor LSP, que o NB09 também descreve, com a tabela de nomes de `resolve`.
+
+As instruções de instalação estão em [`vscode-extension/README.md`](../../vscode-extension/README.md).

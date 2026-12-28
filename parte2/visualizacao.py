@@ -183,6 +183,22 @@ INHERITED = {"env_in", "env", "nres_in", "limit_in"}
 LEXICAL = {"kind", "val", "name", "present"}
 TERMINALS = {"ID", "STRING", "INT", "level", "credits", "attr_name"}
 
+# Atributos de cada símbolo (tabela 3.3): (herdados, sintetizados)
+_BODY = ({"env_in"}, {"errors", "minHours"})
+ATTRIBUTES = {
+    "start": (set(), {"errors"}),
+    "decl": ({"env_in", "nres_in", "limit_in"}, {"env_out", "nres_out", "limit_out", "errors"}),
+    "resource_decl": ({"env_in", "nres_in", "limit_in"}, {"env_out", "nres_out", "limit_out", "errors"}),
+    "uc_decl": ({"env_in"}, {"env_out", "errors"}),
+    "var_decl": ({"env_in"}, {"env_out", "errors"}),
+    "stmt": ({"env_in"}, {"env_out", "errors", "minHours"}),
+    "plan": _BODY, "block": _BODY, "assign_stmt": _BODY, "study_stmt": _BODY,
+    "if_stmt": _BODY, "else_part": _BODY, "foreach_stmt": _BODY,
+    "string_list": ({"env"}, {"errors", "count"}),
+    "expr": ({"env"}, {"type", "const", "val", "errors"}),
+    "cond": ({"env"}, {"errors"}),
+}
+
 
 def attr_kind(sym, attr):
     if sym in TERMINALS or attr in LEXICAL and sym in TERMINALS:
@@ -197,6 +213,7 @@ class AG:
         self.G = nx.DiGraph()
         self.sym, self.label, self.parent, self.pos, self.children = {}, {}, {}, {}, defaultdict(list)
         self.prod_of = {}
+        self.constants = set()      # atributos definidos por uma constante (sem dependências)
         self.k = 0
 
     def occ(self, sym, label=None):
@@ -215,6 +232,14 @@ class AG:
     def dep(self, so, sa, do, da):
         self.G.add_edge((so, sa), (do, da))
 
+    def const(self, o, *attrs):
+        """Regras sem dependências, por exemplo expr.type = int."""
+        self.constants |= {(o, a) for a in attrs}
+
+    def defined(self):
+        """Atributos definidos por alguma regra de avaliação."""
+        return {dst for _, dst in self.G.edges} | self.constants
+
 
 # ---- regras semânticas (uma função por produção; espelham a secção 3.4) ----
 def P_start(g, L, level, decls, plan):
@@ -223,6 +248,7 @@ def P_start(g, L, level, decls, plan):
     for d in decls:
         if prev is None:
             g.dep(level, "kind", d, "env_in")                # env_0 = emptyEnv(level.kind)
+            g.const(d, "nres_in", "limit_in")                # 0 e 0
         else:
             for a, b in (("env_out", "env_in"), ("nres_out", "nres_in"), ("limit_out", "limit_in")):
                 g.dep(prev, a, d, b)
@@ -293,6 +319,8 @@ def P_plan(g, L, B):
 
 def P_block(g, L, stmts):
     g.kids(L, stmts, "block → { stmt* }")
+    if not stmts:
+        g.const(L, "errors", "minHours")                     # [] e 0
     prev = None
     for s in stmts:
         if prev is None:
@@ -310,6 +338,7 @@ def P_stmt(g, L, X, kind):
     g.dep(X, "errors", L, "errors")
     if kind == "var_decl":
         g.dep(X, "env_out", L, "env_out")
+        g.const(L, "minHours")                               # 0
     else:
         g.dep(L, "env_in", L, "env_out")
         g.dep(X, "minHours", L, "minHours")
@@ -320,6 +349,7 @@ def P_assign(g, L, ID, E):
     g.dep(L, "env_in", E, "env")
     for a in ("errors", "type"):
         g.dep(E, a, L, "errors")
+    g.const(L, "minHours")                                   # 0
     g.dep(L, "env_in", L, "errors")                          # P5
     g.dep(ID, "name", L, "errors")
 
@@ -377,10 +407,12 @@ def P_slist(g, L, strings):
 def P_num(g, L, INT):
     g.kids(L, [INT], "expr → INT")
     g.dep(INT, "val", L, "val")
+    g.const(L, "type", "const", "errors")                    # int, true, []
 
 
 def P_ref(g, L, ID):
     g.kids(L, [ID], "expr → ID")
+    g.const(L, "const", "val")                               # false, 0
     for a in ("type", "errors"):
         g.dep(L, "env", L, a)
         g.dep(ID, "name", L, a)
@@ -388,6 +420,7 @@ def P_ref(g, L, ID):
 
 def P_attr(g, L, ID, A):
     g.kids(L, [ID, A], "expr → ID . attr_name")
+    g.const(L, "const", "val")                               # false, 0
     for a in ("errors", "type"):
         g.dep(L, "env", L, a)                                # P7, P3
         g.dep(ID, "name", L, a)
@@ -475,6 +508,17 @@ def local_productions():
     mk(lambda g: P_logic(g, g.occ("cond"), g.occ("cond", "cond₁"), g.occ("cond", "cond₂"), "AND"))
     mk(lambda g: P_not(g, g.occ("cond"), g.occ("cond", "cond₁")))
     return res
+
+
+def check_complete(g):
+    """Atributos sem regra: cada produção tem de definir os sintetizados do lado esquerdo
+    e os herdados de cada símbolo do lado direito (uma produção por nó com filhos)."""
+    defined, missing = g.defined(), []
+    for L in g.prod_of:
+        needed = [(L, a) for a in ATTRIBUTES[g.sym[L]][1]]
+        needed += [(k, a) for k in g.children[L] if g.sym[k] in ATTRIBUTES for a in ATTRIBUTES[g.sym[k]][0]]
+        missing += [f"{g.prod_of[L]}: {g.label[o]}.{a}" for o, a in needed if (o, a) not in defined]
+    return sorted(missing)
 
 
 def check_l_attributed(g):
@@ -659,14 +703,13 @@ def attribute_grammar_graphs(report, programs):
 
     # (a) grafo global, união dos grafos locais com nós "símbolo.atributo" (como no NB07)
     Gg = nx.DiGraph()
-    rules_count = 0
+    rules_count = const_count = 0
     for g in locs:
         lab = {o: g.label[o] for o in g.sym}
-        defined = set()
         for (so, sa), (do, da) in g.G.edges:
             Gg.add_edge(f"{lab[so]}.{sa}", f"{lab[do]}.{da}")
-            defined.add((do, da))
-        rules_count += len(defined)
+        rules_count += len(g.defined())
+        const_count += len(g.constants)
     nodes = list(Gg.nodes)
     indeg = Counter(v for _, v in Gg.edges)
     outdeg = Counter(u for u, _ in Gg.edges)
@@ -691,11 +734,12 @@ def attribute_grammar_graphs(report, programs):
               "var_decl → VAR ID = expr": "ag_local_var_decl",
               "study_stmt → STUDY STRING FOR expr HOURS": "ag_local_study",
               "expr → expr / expr": "ag_local_div"}
-    all_problems = []
+    all_problems, missing = [], []
     for g in locs:
         lhs = next(o for o in g.sym if o not in g.parent)
         prod = g.prod_of[lhs]
         all_problems += check_l_attributed(g)
+        missing += check_complete(g)
         if prod in chosen:
             save(chosen[prod], "Gramática de atributos (NB07)", f"Grafo local: {prod}",
                  "Dependências entre os atributos dos símbolos desta produção "
@@ -704,7 +748,10 @@ def attribute_grammar_graphs(report, programs):
 
     r.append("## 2. Grafos de dependências da gramática de atributos\n")
     r.append(f"- Produções com regras semânticas: {len(locs)}")
-    r.append(f"- Regras de avaliação (atributos definidos, contando por produção): {rules_count}")
+    r.append(f"- Regras de avaliação (atributos definidos, contando por produção): {rules_count}, "
+             f"das quais {const_count} constantes (sem dependências)")
+    r.append(f"- Completude (sintetizados do lado esquerdo e herdados do lado direito definidos em todas as "
+             f"produções): {'OK' if not missing else missing}")
     r.append(f"- Grafo global: {len(nodes)} nós (ocorrências símbolo.atributo), {Gg.number_of_edges()} arestas")
     r.append(f"- Grau médio de entrada/saída: {sum(indeg[n] for n in nodes)/len(nodes):.2f} / "
              f"{sum(outdeg[n] for n in nodes)/len(nodes):.2f}")

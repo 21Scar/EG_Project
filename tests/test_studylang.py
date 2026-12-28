@@ -6,15 +6,23 @@ Testes da toolchain StudyLang:  python -m unittest discover -s tests -v
       - pretty-printer: parse(pretty(t)) == t
       - otimização e planificação preservam o significado (sequência de sessões)
       - otimização é idempotente e nunca aumenta o número de instruções
-      - análises sólidas: minHours (AG) ≤ horas exatas ∈ intervalos
+      - intervalos sólidos e minHours limite inferior: minHours (AG) ≤ horas exatas ∈ intervalos
+  * regressões: comparação com um avaliador independente, também com o código numa só linha
+    e com RESOURCE TIME.
 """
+import contextlib
+import io
+import importlib.util
 import random
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+
+from lark import Lark  # noqa: E402
 
 from parte1 import verificador as cs  # noqa: E402
 from parte2 import analise_estatica as analise  # noqa: E402
@@ -150,6 +158,20 @@ RANDOM = random_programs(150)
 # --------------------------------------------------------------------------
 # Exemplos
 # --------------------------------------------------------------------------
+class TestGramatica(unittest.TestCase):
+    TEXT = (ROOT / "parte1" / "gramatica.lark").read_text(encoding="utf-8")
+
+    @unittest.skipUnless(importlib.util.find_spec("interegular"), "requer interegular (requirements.txt)")
+    def test_lalr_sem_conflitos(self):
+        # sem strict=True, o Lark resolve conflitos shift/reduce em silêncio
+        Lark(self.TEXT, parser="lalr", lexer="basic", strict=True)
+
+    def test_exemplos_sem_ambiguidade(self):
+        earley = Lark(self.TEXT, parser="earley", lexer="basic", ambiguity="explicit")
+        for f in ("ex1_universitario", "ex2_secundario", "ex3_erros_secundario", "ex4_erros_universitario", "ex7_analise"):
+            self.assertEqual(list(earley.parse(ex(f + ".study")).find_data("_ambig")), [], f)
+
+
 class TestExemplos(unittest.TestCase):
     def test_verificador_parte1(self):
         self.assertEqual(cs.check(cs.parser.parse(ex("ex1_universitario.study"))), [])
@@ -254,6 +276,190 @@ class TestPropriedades(unittest.TestCase):
             g, root = grafos.ag_instance(cs.parser.parse(s))
             self.assertEqual(grafos.check_l_attributed(g), [])
             self.assertEqual(grafos.single_pass_order(g, root), [])
+
+    def test_ag_completa(self):
+        from parte2 import visualizacao as grafos
+        for g in grafos.local_productions():
+            self.assertEqual(grafos.check_complete(g), [])
+        casos_base = ["STUDENT A LEVEL SECONDARY PLAN { }"]     # sem declarações nem instruções
+        for s in casos_base + RANDOM[:40]:
+            self.assertEqual(grafos.check_complete(grafos.ag_instance(cs.parser.parse(s))[0]), [], s)
+        g = grafos.local_productions()[-1]                       # a verificação apanha uma regra em falta
+        g.G.clear()
+        self.assertTrue(grafos.check_complete(g))
+
+
+# --------------------------------------------------------------------------
+# Avaliador independente (não usa resolve() nem Interp, para os testes não serem circulares)
+# --------------------------------------------------------------------------
+def oracle(P):
+    """Sessões (UC, horas) do plano, executando a árvore com uma pilha de âmbitos."""
+    trace = []
+    arith = {"add": lambda a, b: a + b, "sub": lambda a, b: a - b,
+             "mul": lambda a, b: a * b, "div": lambda a, b: a // b}
+    rel = {"<": lambda a, b: a < b, "<=": lambda a, b: a <= b, ">": lambda a, b: a > b,
+           ">=": lambda a, b: a >= b, "==": lambda a, b: a == b, "!=": lambda a, b: a != b}
+
+    def scope_of(scopes, name):
+        return next(s for s in reversed(scopes) if name in s)
+
+    def value(scopes, tok):
+        return scope_of(scopes, str(tok))[str(tok)]
+
+    def ev(e, sc):
+        c = e.children
+        if e.data == "num":
+            return int(c[0])
+        if e.data == "var":
+            return value(sc, c[0])
+        if e.data == "attr":
+            return P.ucs[value(sc, c[0])][str(c[1].children[0])]
+        if e.data == "neg":
+            return -ev(c[0], sc)
+        return arith[e.data](ev(c[0], sc), ev(c[1], sc))
+
+    def cond(e, sc):
+        c = e.children
+        if e.data == "not_":
+            return not cond(c[0], sc)
+        if e.data == "and_":
+            return cond(c[0], sc) and cond(c[1], sc)
+        if e.data == "or_":
+            return cond(c[0], sc) or cond(c[1], sc)
+        return rel[str(c[1])](ev(c[0], sc), ev(c[2], sc))
+
+    def block(b, sc):
+        sc = sc + [{}]
+        for s in b.children:
+            stmt(s, sc)
+
+    def stmt(s, sc):
+        c = s.children
+        if s.data == "var_decl":
+            sc[-1][str(c[0])] = ev(c[1], sc)
+        elif s.data == "assign_stmt":
+            scope_of(sc, str(c[0]))[str(c[0])] = ev(c[1], sc)
+        elif s.data == "study_stmt":
+            uc = str(c[0])[1:-1] if c[0].type == "STRING" else value(sc, c[0])
+            trace.append((uc, ev(c[1], sc)))
+        elif s.data == "if_stmt":
+            if cond(c[0], sc):
+                block(c[1], sc)
+            elif len(c) == 3:
+                p = c[2].children[0]
+                stmt(p, sc) if p.data == "if_stmt" else block(p, sc)
+        else:
+            for u in c[1].children:
+                block(c[2], sc + [{str(c[0]): str(u)[1:-1]}])
+
+    scopes = [{}]
+    for d in P.tree.children[2:-1]:
+        if d.data == "var_decl":
+            stmt(d, scopes)
+    block(P.tree.children[-1].children[0], scopes)
+    return trace
+
+
+HEAD = 'STUDENT A LEVEL SECONDARY\nUC "M" { DIFFICULTY 2 }\n'
+ONE_LINE = [" ".join(s.split()) for s in RANDOM]      # tudo numa linha: âmbitos sem ajuda das linhas
+_rng = random.Random(1)
+WITH_LIMIT = [s.replace("PLAN", f"RESOURCE TIME {_rng.randint(1, 40)} HOURS\nPLAN", 1) for s in RANDOM]
+
+
+class TestDiagnosticosEditor(unittest.TestCase):
+    """Registos JSON usados pela extensão VS Code (NB09)."""
+
+    @staticmethod
+    def text_at(source, d):
+        lines = source.split("\n")
+        assert d["line"] == d["end_line"], d
+        return lines[d["line"] - 1][d["column"] - 1:d["end_column"] - 1]
+
+    def test_codigos_e_intervalos_do_ex3(self):
+        s = ex("ex3_erros_secundario.study")
+        ds = studylang.diagnose(s)
+        self.assertEqual([d["code"] for d in ds], ["P3", "P1", "P11", "P4", "P5", "P6", "P5", "P3", "P7", "P9"])
+        self.assertEqual({d["phase"] for d in ds}, {"semantic"})
+        self.assertEqual(self.text_at(s, ds[6]), "y")
+        self.assertEqual(self.text_at(s, ds[8]), "x.DIFFICULTY")
+        self.assertEqual(self.text_at(s, ds[9]), "10 / 0")
+
+    def test_inclui_analise_da_parte2(self):
+        s = ex("ex2_secundario.study")
+        ds = studylang.diagnose(s)
+        self.assertEqual([(d["code"], d["severity"]) for d in ds],
+                         [("HORAS", "error"), ("SEM_EFEITO", "warning"), ("DEF_MORTA", "warning")])
+        self.assertEqual([self.text_at(s, d) for d in ds], ["PLAN {", "VAR extra = 1", "extra = extra + 1"])
+
+    def test_erros_lexicos_e_sintaticos(self):
+        for body, phase, code, text in (("PLAN { ; }", "lexical", "unexpected-character", ";"),
+                                        ("PLAN { VAR STUDY = 1 }", "syntactic", "unexpected-token", "STUDY"),
+                                        ("PLAN {\n VAR x = 1\n\n", "syntactic", "unexpected-end", "")):
+            (d,) = studylang.diagnose(HEAD + body)
+            self.assertEqual((d["phase"], d["code"], self.text_at(HEAD + body, d)), (phase, code, text))
+        self.assertIn("fim do ficheiro", d["message"])
+        self.assertEqual((d["line"], d["column"]), (4, 11))
+
+    def test_uc_sem_estudo_aponta_para_a_declaracao(self):
+        (d,) = studylang.diagnose(HEAD + "PLAN { }\n")
+        self.assertEqual((d["code"], self.text_at(HEAD, d)), ("UC_SEM_ESTUDO", 'UC "M" { DIFFICULTY 2 }'))
+
+    def test_intervalos_validos_nos_aleatorios(self):
+        for s in RANDOM:
+            for d in studylang.diagnose(s):
+                self.assertTrue(self.text_at(s, d), (d, s))
+
+
+class TestRegressoes(unittest.TestCase):
+    """Erros encontrados na revisão do projeto."""
+
+    def test_exportar_recusa_divisao_por_zero(self):
+        s = HEAD + 'PLAN { FOR EACH u IN [ "M" ] { STUDY u FOR 4 / (u.DIFFICULTY - 2) HOURS } }\n'
+        self.assertEqual([d["code"] for d in studylang.diagnose(s)], ["DIV_ZERO"])
+        for fmt in ("md", "csv", "json"):
+            with self.assertRaisesRegex(ValueError, "divisão por zero"):
+                T.export(s, fmt)
+
+    def test_sombreamento_na_mesma_linha(self):
+        s = HEAD + 'PLAN { VAR x = 1 IF ( 1 > 0 ) { VAR x = 5 } STUDY "M" FOR x HOURS }\n'
+        self.assertEqual(T.meaning(s), [("M", 1)])
+        self.assertEqual(T.meaning(T.optimize(s)[0]), [("M", 1)])
+
+    def test_if_vazio_nao_torna_o_resto_inalcancavel(self):
+        for c in ("1 > 2", "1 > 0"):
+            s = HEAD + f'PLAN {{\n IF ( {c} ) {{ }}\n STUDY "M" FOR 3 HOURS\n}}\n'
+            self.assertEqual(analise.analyse(ir.Program("p", s))["unreachable"], set())
+
+    def test_otimizar_recusa_plano_com_erro_escondido(self):
+        for decl, h in (("RESOURCE TIME 5 HOURS\nVAR h = 10\n", "h"), ("VAR h = 0\n", "h"), ("VAR h = 0\n", "1 / h")):
+            s = HEAD + decl + f'PLAN {{\n STUDY "M" FOR {h} HOURS\n}}\n'
+            self.assertTrue(ir.Program("p", s).valid)
+            with self.assertRaisesRegex(ValueError, r"revelou erros no plano: l\.\d+"):
+                T.optimize(s)
+
+    def test_relatorio_de_plano_com_erro_escondido(self):
+        for decl, h in (("RESOURCE TIME 5 HOURS\nVAR h = 10\n", "h"), ("VAR h = 0\n", "1 / h")):
+            with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+                f = Path(d) / "p.study"
+                f.write_text(HEAD + decl + f'PLAN {{\n STUDY "M" FOR {h} HOURS\n}}\n', encoding="utf-8")
+                self.assertEqual(studylang.main(["relatorio", str(f), "-o", str(Path(d) / "r")]), 0)
+                self.assertIn("revelou erros no plano", (Path(d) / "r" / "index.html").read_text(encoding="utf-8"))
+
+    def test_contra_avaliador_independente(self):
+        for s in RANDOM + ONE_LINE + WITH_LIMIT:
+            P = ir.Program("p", s)
+            if not P.valid:                     # o limite sorteado pode já violar a P11
+                continue
+            R = analise.analyse(P)
+            ex, expected = R["interp"]["exact"], oracle(P)
+            self.assertEqual(ex.trace, expected, s)
+            self.assertFalse([n for n in R["unreachable"] if ex.visits[n]], s)
+            try:
+                new = T.optimize(s)[0]
+            except ValueError:                  # recusa: só pode acontecer se houver mesmo excesso
+                self.assertGreater(sum(h for _, h in expected), P.limit, s)
+                continue
+            self.assertEqual(oracle(ir.Program("o", new)), expected, s)
 
 
 if __name__ == "__main__":

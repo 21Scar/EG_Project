@@ -50,6 +50,8 @@ Propriedade testada: `parse(pretty(t)) == t` para os exemplos e para todos os pr
 * **Âmbitos.** Colocar o conteúdo de um ramo no bloco exterior só é seguro se o ramo não declarar variáveis. Caso contrário, o nome passaria a ser visível fora do ramo e poderia colidir com outro (P6) ou mudar a que declaração se referem os usos seguintes. Quando o ramo declara variáveis, o `IF` fica, mas o ramo impossível é removido.
 * **Declarações necessárias.** Um `VAR` cujo valor nunca é lido, por ser reescrito antes de qualquer uso, não pode ser removido se a variável continuar a ser usada ou atribuída: o nome tem de continuar declarado (P5). Este caso foi encontrado pelos testes com programas aleatórios, e a regra foi corrigida.
 
+**Planos com erros escondidos são recusados.** Propagar constantes pode tornar visível um erro que a AG não via, por exemplo `VAR h = 10` e `STUDY "M" FOR h HOURS` com `RESOURCE TIME 5 HOURS`. Depois de cada passo, a árvore volta a ser verificada pela AG. Se houver erros, a otimização para e indica-os com a linha do ficheiro original, em vez de devolver um plano inválido.
+
 **Só usa os intervalos, não a avaliação exata.** Um ramo que nenhuma UC atual executa (`RAMO_NAO_EXEC`) **não** é removido, porque é só uma propriedade dos dados atuais. Com os intervalos, um ramo só é removido se for impossível para qualquer UC da lista.
 
 **Resultados nos exemplos:**
@@ -100,7 +102,7 @@ PLAN {
 
 ## 6.5. Exportação
 
-`export(source, fmt)` traduz o plano efetivo para Markdown, CSV ou JSON, para usar fora da linguagem (folha de cálculo, outra aplicação). Por UC, indica os créditos, a dificuldade, as sessões, as horas, a percentagem do `RESOURCE TIME` e as horas por crédito. Para o Ex1:
+`export(source, fmt)` traduz o plano efetivo para Markdown, CSV ou JSON, para usar fora da linguagem (folha de cálculo, outra aplicação). Um plano com uma divisão por zero não tem horas definidas, por isso é recusado com uma mensagem. Por UC, indica os créditos, a dificuldade, as sessões, as horas, a percentagem do `RESOURCE TIME` e as horas por crédito. Para o Ex1:
 
 ```text
 uc;creditos;dificuldade;sessoes;horas;percentagem_do_recurso;horas_por_credito
@@ -111,7 +113,7 @@ Redes;3;2;2;5;16.7;1.67
 
 ## 6.6. Evidência de correção
 
-Os testes estão em `tests/test_studylang.py` e correm com `python -m unittest discover -s tests`. Há dois tipos.
+Os testes estão em `tests/test_studylang.py` e correm com `python -m unittest discover -s tests`. Há três tipos.
 
 **Testes sobre os exemplos.** Verificam os valores esperados das análises e das transformações. Por exemplo:
 
@@ -128,9 +130,17 @@ Os testes estão em `tests/test_studylang.py` e correm com `python -m unittest d
 | `optimize(optimize(p)) == optimize(p)`, com registo vazio | a otimização atinge um ponto fixo |
 | número de instruções não aumenta | a otimização nunca piora o programa |
 | `meaning(flatten(p)) == meaning(p)`; horas por UC iguais na versão agregada | a planificação preserva o plano |
-| `minHours ≤ horas exatas`, e horas exatas ∈ intervalos (com e sem condições) | as análises da secção 5 são sólidas |
+| `minHours ≤ horas exatas`, e horas exatas ∈ intervalos (com e sem condições) | os intervalos são sólidos e o `minHours` é um limite inferior (secção 5.4) |
 | grafo de atributos L-atribuído e respeitado pela passagem única | a afirmação da secção 5.2.3 vale para outros programas além dos exemplos |
 
 Além dos 150 programas dos testes, as mesmas propriedades foram verificadas em 1000 programas gerados com outras 5 sementes, sem falhas. A otimização alterou 999 deles e removeu 2703 instruções. Os testes encontraram dois erros durante o desenvolvimento, ambos corrigidos: o cálculo de caminhos em ciclos aninhados e a remoção de uma declaração ainda necessária.
+
+**Comparação com um avaliador independente.** A função `meaning` usa o mesmo avaliador que as análises, por isso um erro nesse avaliador passaria despercebido. Os testes incluem um segundo avaliador, `oracle`, que executa a árvore com uma pilha de âmbitos e não partilha código com `resolve` nem com `Interp`. Os 150 programas são comparados em três variantes: como foram gerados, escritos numa só linha e com um `RESOURCE TIME` sorteado. Verifica-se também que nenhuma instrução executada é dada como inalcançável.
+
+Esta comparação levou à correção de três erros:
+
+* duas variáveis com o mesmo nome na mesma linha eram confundidas (agora distinguem-se também pela coluna);
+* um `IF` vazio com condição constante fazia com que o código seguinte fosse dado como inalcançável;
+* a otimização falhava em planos com um erro escondido (ver 6.3).
 
 Os testes dão evidência forte, mas não são uma prova: o gerador não produz todos os programas possíveis. Por exemplo, todas as horas são positivas, e só se divide por literais positivos.

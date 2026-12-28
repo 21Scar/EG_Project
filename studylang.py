@@ -9,6 +9,7 @@ studylang: ferramenta de linha de comandos para a StudyLang.
     python studylang.py exportar   FICHEIRO [--formato md|csv|json]
     python studylang.py relatorio  FICHEIRO [-o PASTA]     página HTML com tudo (para demonstração)
 
+    python studylang.py diagnosticar FICHEIRO|-   todos os diagnósticos em JSON (usado pela extensão VS Code)
     python studylang.py exemplos       verificador da Parte I sobre os exemplos
     python studylang.py metricas       métricas da gramática (NB07)
     python studylang.py grafos-todos   todos os grafos (gramática, AG, exemplos) em resultados/grafos/
@@ -66,18 +67,60 @@ def load(path):
 
 def syntax_message(e, source):
     """Mensagem de erro sintático com a linha e os tokens esperados (melhoria da Parte I)."""
-    msg = f"erro sintático na linha {e.line}, coluna {e.column}"
-    if isinstance(e, UnexpectedToken):
-        msg += f": encontrado '{e.token}'"
-        exp = sorted(TERMINAL_NAMES.get(t, t) for t in e.expected)
-        if exp:
-            msg += "; esperado: " + ", ".join(exp)
-    elif isinstance(e, UnexpectedCharacters):
-        msg += f": carácter inesperado '{source[e.pos_in_stream]}'"
+    d = syntax_diagnostic(e, source)
+    msg = f"erro sintático na linha {d['line']}, coluna {d['column']}: {d['message']}"
     lines = source.splitlines()
-    if 0 < e.line <= len(lines):
-        msg += f"\n    {lines[e.line - 1]}\n    {' ' * (e.column - 1)}^"
+    if 0 < d["line"] <= len(lines):
+        msg += f"\n    {lines[d['line'] - 1]}\n    {' ' * (d['column'] - 1)}^"
     return msg
+
+
+# --------------------------------------------------------------------------
+# Diagnósticos estruturados para editores (NB09): mensagem, intervalo, fase, código, gravidade
+# --------------------------------------------------------------------------
+SEVERITY = {"erro": "error", "aviso": "warning", "info": "information"}
+
+
+def record(message, span, phase, code, severity="error"):
+    """Linhas e colunas começam em 1; o fim é exclusivo (convenção do Lark)."""
+    line, column, end_line, end_column = span
+    return {"message": message, "line": line, "column": column, "end_line": end_line,
+            "end_column": end_column, "phase": phase, "code": code, "severity": severity}
+
+
+def syntax_diagnostic(e, source):
+    if isinstance(e, UnexpectedCharacters):
+        return record(f"carácter inesperado '{source[e.pos_in_stream]}'",
+                      (e.line, e.column, e.line, e.column + 1), "lexical", "unexpected-character")
+    tok = e.token
+    if tok.type == "$END":
+        text = source.rstrip()                   # aponta para o fim do que está escrito
+        line, col = text.count("\n") + 1, len(text.rsplit("\n", 1)[-1]) + 1
+        msg, span, code = "fim do ficheiro inesperado", (line, col, line, col), "unexpected-end"
+    else:
+        msg, code = f"encontrado '{tok}'", "unexpected-token"
+        span = (tok.line, tok.column, tok.end_line, tok.end_column)
+    exp = sorted(TERMINAL_NAMES.get(t, t) for t in e.expected)
+    if exp:
+        msg += "; esperado: " + ", ".join(exp)
+    return record(msg, span, "syntactic", code)
+
+
+def diagnose(source):
+    """Todos os diagnósticos de um programa: sintaxe, gramática de atributos e análise estática."""
+    try:
+        P = ir.Program("editor", source)
+    except UnexpectedInput as e:
+        return [syntax_diagnostic(e, source)]
+    lines, out = source.split("\n"), []
+    for level, pos, code, msg in analise.diagnostics(P):
+        span = (int(pos), pos.column, pos.end_line, pos.end_column)
+        if pos.end_line > pos:                   # IF, FOR EACH e PLAN: só a primeira linha
+            span = (int(pos), pos.column, int(pos), len(lines[pos - 1].rstrip()) + 1)
+        semantic = code == "AG"
+        out.append(record(msg, span, "semantic" if semantic else "static-analysis",
+                          pos.code if semantic else code, SEVERITY[level]))
+    return out
 
 
 def print_diagnostics(diags):
@@ -88,6 +131,13 @@ def print_diagnostics(diags):
 # --------------------------------------------------------------------------
 # Comandos
 # --------------------------------------------------------------------------
+def cmd_diagnosticar(a):
+    """Usado pela extensão VS Code; com '-' lê o programa do stdin (texto ainda não guardado)."""
+    data = sys.stdin.buffer.read() if a.ficheiro == "-" else Path(a.ficheiro).read_bytes()
+    print(json.dumps(diagnose(data.decode("utf-8").replace("\r\n", "\n")), ensure_ascii=False, indent=2))
+    return 0
+
+
 def cmd_verificar(a):
     P = load(a.ficheiro)
     if P.valid:
@@ -129,7 +179,7 @@ def cmd_analisar(a):
               f"{len(R['deps']['output'])} de saída")
         print(f"  Horas: AG ≥ {R['min_hours']} | intervalos {analise.fmt_iv(iv.hours)} | "
               f"exatas {analise.fmt_iv(ex.hours)}  ->  {analise.verdict(ex.hours, P.limit)}")
-        print("  Por UC: " + ", ".join(f"{k} {v} h" for k, v in ex.per_uc.items()))
+        print("  Por UC: " + ", ".join(f"{k} {v} h" if abs(v) != analise.INF else f"{k} (indefinidas)" for k, v in ex.per_uc.items()))
         print(f"  Diagnósticos ({len(diags)}):")
         print_diagnostics(diags)
     return 1 if any(d[0] == "erro" for d in diags) else 0
@@ -213,17 +263,28 @@ def cmd_relatorio(a):
                       for lab, x in (("Intervalos sem condições", ni), ("Intervalos com condições", iv),
                                      ("Avaliação exata", ex)))
             + "</table>")
-        parts.append("<h2>Plano efetivo</h2>" + _md_table_html(T.export(P.source, "md")))
-        new, log, rounds = T.optimize(P.source)
-        flat = T.flatten(P.source, aggregate=True)
-        parts.append(
-            "<h2>Transformações</h2><div class='cols'>"
-            f"<div><h3>Otimizado ({len(log)} alterações)</h3><pre>{e(new)}</pre>"
-            f"<p>Mesmo plano que o original: <b>{'sim' if T.meaning(new) == T.meaning(P.source) else 'NÃO'}</b></p>"
-            f"<details><summary>Registo</summary><pre>{e(chr(10).join(log))}</pre></details></div>"
-            f"<div><h3>Planificado (agregado por UC)</h3><pre>{e(flat)}</pre></div></div>")
-        (out / f"{P.name}_otimizado.study").write_text(new, encoding="utf-8")
-        (out / f"{P.name}_planificado.study").write_text(flat, encoding="utf-8")
+        try:
+            plan = _md_table_html(T.export(P.source, "md"))
+        except ValueError as err:
+            plan = f"<p class='erro'>Não disponível: {e(str(err))}</p>"
+        parts.append("<h2>Plano efetivo</h2>" + plan)
+        cols = []
+        try:
+            new, log, rounds = T.optimize(P.source)
+            cols.append(
+                f"<div><h3>Otimizado ({len(log)} alterações)</h3><pre>{e(new)}</pre>"
+                f"<p>Mesmo plano que o original: <b>{'sim' if T.meaning(new) == T.meaning(P.source) else 'NÃO'}</b></p>"
+                f"<details><summary>Registo</summary><pre>{e(chr(10).join(log))}</pre></details></div>")
+            (out / f"{P.name}_otimizado.study").write_text(new, encoding="utf-8")
+        except ValueError as err:
+            cols.append(f"<div><h3>Otimizado</h3><p class='erro'>Não otimizado: {e(str(err))}</p></div>")
+        try:
+            flat = T.flatten(P.source, aggregate=True)
+            cols.append(f"<div><h3>Planificado (agregado por UC)</h3><pre>{e(flat)}</pre></div>")
+            (out / f"{P.name}_planificado.study").write_text(flat, encoding="utf-8")
+        except ValueError as err:
+            cols.append(f"<div><h3>Planificado</h3><p class='erro'>Não planificado: {e(str(err))}</p></div>")
+        parts.append("<h2>Transformações</h2><div class='cols'>" + "".join(cols) + "</div>")
         (out / "analise.md").write_text("\n".join(analise.report_md(P, R)), encoding="utf-8")
         grafos.program_graphs(P, R, P.name)
         grafos.write_graphs(out, grafos.GRAPHS)
@@ -272,6 +333,8 @@ def main(argv=None):
     g = s.add_mutually_exclusive_group()
     g.add_argument("--md", action="store_true", help="relatório completo em Markdown")
     g.add_argument("--json", action="store_true", help="resultado em JSON")
+    s = sub.add_parser("diagnosticar", help="todos os diagnósticos em JSON, para editores ('-' lê do stdin)")
+    s.add_argument("ficheiro")
     s = sub.add_parser("grafos", help="AST, CFG, DFG e PDG")
     s.add_argument("ficheiro")
     s.add_argument("-o", help="pasta de saída")
